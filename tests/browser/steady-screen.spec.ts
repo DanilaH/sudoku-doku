@@ -104,6 +104,9 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 390, height: 844 }
       await expect(board.locator(".cell")).toHaveText([...firstEasy.solution]);
       expect(await board.boundingBox()).toEqual(initialBox);
       await expect(page.locator(".game-page")).not.toContainText(/\d+:\d{2}/);
+      // At 390×844 the Home action covers the last key (3). This is a
+      // deliberate exit after the 400 ms guard, not the double tap tested in move-feedback.
+      await page.waitForTimeout(420);
       await page.locator(".result .text-button").tap();
       await expect(page.locator(".opening")).toContainText("Лёгкий уровень");
       await button(page, "Следующая задача").tap();

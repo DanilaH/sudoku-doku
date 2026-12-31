@@ -174,6 +174,6 @@
 }
 .guide-question { color:var(--focus); }
 
-.board .cell.coach-area:not(.selected) { background:var(--same); }
+.board .cell.coach-area:not(.coach-focus) { background:var(--same); }
 .board .cell.coach-focus { background:#ffdf82; box-shadow:inset 0 0 0 2px #b8780a; }
 .start-instruction.practice-cue { background:var(--cue-bg); color:var(--focus); padding:0 8px; }

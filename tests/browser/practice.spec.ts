@@ -26,6 +26,9 @@ test("early practice offers a quiet question once per technique and leaves the a
   await page.clock.fastForward(16000);
   await expect(cue).toContainText("две пропущенные цифры");
   await expect(page.locator(".coach-area")).toHaveCount(9);
+  await expect(page.locator(".board .selected, .numpad button:enabled")).toHaveCount(0);
+  await page.keyboard.press("7");
+  await expect(cell(page,66)).toHaveText("9");
   await expect(page.locator(".entered-digit")).toHaveCount(3);
   await expect(page.locator(".guide-panel")).toHaveCount(0);
   await play(page, 76, 7);
@@ -36,6 +39,8 @@ test("early practice offers a quiet question once per technique and leaves the a
   await expect(cue).toContainText("выделенную клетку");
   await expect(page.locator(".coach-focus")).toHaveCount(1);
   await expect(page.locator(".coach-focus")).toHaveText("");
+  await expect(page.locator(".coach-focus")).toHaveAccessibleName(/выделенная клетка/);
+  await expect(page.locator(".board .selected, .numpad button:enabled")).toHaveCount(0);
   await cell(page, 0).click();
   await page.clock.fastForward(16000);
   await expect(cue).toHaveCount(0);

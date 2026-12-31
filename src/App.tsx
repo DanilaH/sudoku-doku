@@ -239,7 +239,8 @@ export default function Doku() {
   const activeGuide = running && openGuide?.gameId === game?.id ? openGuide : null;
   const frame = activeGuide?.guide.frames[activeGuide.index];
   const opening = running && openingId === game?.id && !activeGuide && !checked;
-  const coach = usePracticeCue(game, running && !opening && !activeGuide && !checked, clock.current);
+  const coach = usePracticeCue(game, running && !opening && !activeGuide && !checked,
+    clock.current, () => gameAction(g => ({ ...g, selected:null }), undefined, "inspect"));
   const cue = coach.cue;
   const retryOpening = useRef<string | null>(null);
   const restored = useRef(false);
@@ -1023,7 +1024,7 @@ export default function Doku() {
                     className={`board board-arrive ${!completed && (paused || external) ? "hidden-board" : ""}`}
                     role="group"
                     aria-label="Поле судоку 9 на 9"
-                    aria-describedby={opening ? "opening-cue" : undefined}
+                    aria-describedby={opening ? "opening-cue" : cue ? "practice-cue" : undefined}
                   >
                     {b.map((d, c) => {
                       const help = frame && guideCell(frame, c,
@@ -1074,7 +1075,7 @@ export default function Doku() {
                               : -1
                           }
                           aria-pressed={!completed && selected === c}
-                          aria-label={`Строка ${Math.floor(c / 9) + 1}, столбец ${(c % 9) + 1}, ${d ? `цифра ${d}${game.givens[c] ? ", исходная" : ""}` : `пусто${game.notes[c] ? `, заметки ${digits(game.notes[c]).join(", ")}` : ""}`}${wrong.includes(c) ? ", ошибка" : repeats.includes(c) ? ", повтор" : ""}${help?.description ?? ""}${opening && c === openingCell ? ", пропуск в нижнем левом квадрате" : ""}`}
+                          aria-label={`Строка ${Math.floor(c / 9) + 1}, столбец ${(c % 9) + 1}, ${d ? `цифра ${d}${game.givens[c] ? ", исходная" : ""}` : `пусто${game.notes[c] ? `, заметки ${digits(game.notes[c]).join(", ")}` : ""}`}${wrong.includes(c) ? ", ошибка" : repeats.includes(c) ? ", повтор" : ""}${help?.description ?? ""}${cue?.focus.includes(c) ? ", выделенная клетка" : ""}${opening && c === openingCell ? ", пропуск в нижнем левом квадрате" : ""}`}
                           onClick={() =>
                             gameAction((g) =>
                               chooseCell(g, c, state.settings.autoNotes),
@@ -1200,7 +1201,7 @@ export default function Doku() {
                               : "Нажмите на «?» и выберите цифру"}</span>
                           </div>
                         ) : cue ? (
-                          <p className="start-instruction practice-cue" role="status">{cue.text}</p>
+                          <p className="start-instruction practice-cue" id="practice-cue" role="status">{cue.text}</p>
                         ) : checking ? (
                           <div className={`check-result ${wrong.length ? "warning" : "success"}`}>
                             <p role="status">{wrong.length

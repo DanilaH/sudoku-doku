@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { practiceGoal, practiceSize, practiceSolved } from "../core/curriculum";
 import { errors, type Game, type Result } from "../core/game";
 import { guidance, type Guide } from "../core/guidance";
@@ -31,6 +31,7 @@ type Cue = {
 
 // Only a question. An unrelated mistake is left for an explicit check.
 function prompt(game: Game, recovery: boolean): Cue | null {
+  if (!recovery && (game.help?.pending?.frame ?? -1) >= 0) return null;
   if (game.completed || game.noteMode || game.activeDigit || errors(game).length) return null;
   const guide = guidance(game);
   if (!guide || guide.technique === "error") return null;
@@ -40,7 +41,9 @@ function prompt(game: Game, recovery: boolean): Cue | null {
   return { entries: game.entries, technique: guide.technique, text, area, focus };
 }
 
-export function usePracticeCue(game: Game | null, enabled: boolean, clock: ActiveClock) {
+export function usePracticeCue(game: Game | null, enabled: boolean, clock: ActiveClock,
+  releaseSelection: () => void) {
+  const clearSelection = useEffectEvent(releaseSelection);
   const [cue, setCue] = useState<Cue | null>(null);
   const shown = useRef(new Set<string>());
   const pending = useRef<{id:string; technique:Guide["technique"]; answers:number; requests:number} | null>(null);
@@ -58,6 +61,9 @@ export function usePracticeCue(game: Game | null, enabled: boolean, clock: Activ
       if (!next) return;
       const key = game.id + "/" + next.technique;
       if (shown.current.has(key)) return;
+      // A prompt about another region must never leave the last entry
+      // armed for keyboard input or an accidental tap on the number pad.
+      if (game.selected !== null) clearSelection();
       shown.current.add(key);
       setCue(next);
       pending.current = { id:game.id, technique:next.technique,

@@ -1,4 +1,5 @@
 import {activityOf,legacyActivity,activityTotals,type Activity} from './activity';
+import { lastItem, newGameId } from "./compat";
 import {
   bit,
   hint,
@@ -113,7 +114,7 @@ export const initialState = (): State => ({
 export function newGame(
   p: PuzzleRef,
   replay = false,
-  id: string = crypto.randomUUID(),
+  id: string = newGameId(),
 ): Game {
   const givens = parse(p.givens),
     solution = parse(p.solution);
@@ -295,7 +296,7 @@ export function nextPuzzle<T extends PuzzleRef>(
 /** Cycle through the bank after the most recently completed repeat. */
 export function repeatPuzzle<T extends PuzzleRef>(ps:T[], s:State, level:Difficulty) {
   const bank=ps.filter(p=>p.difficulty===level);
-  const last=s.results.filter(r=>!r.dailyDate && r.replay && r.difficulty===level).at(-1);
+  const last=lastItem(s.results.filter(r=>!r.dailyDate && r.replay && r.difficulty===level));
   const index=last ? bank.findIndex(p=>p.puzzle_id===last.puzzleId) : -1;
   return bank[(index+1)%bank.length] ?? null;
 }
@@ -303,7 +304,10 @@ export function validateState(value: unknown): State {
   const raw = value as State;
   if (!raw || ![1, 2].includes(raw.version)) throw Error("Unsupported save");
   const legacy = Number(raw.version) === 1;
-  const s = structuredClone(raw);
+  // Saves use JSON on disk. Detach the snapshot before migration or compaction.
+  const s: State = typeof structuredClone === "function"
+    ? structuredClone(raw)
+    : JSON.parse(JSON.stringify(raw));
   if (legacy) {
     if (
       !s.settings ||

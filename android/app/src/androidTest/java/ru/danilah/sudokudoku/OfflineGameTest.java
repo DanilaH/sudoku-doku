@@ -88,7 +88,8 @@ public class OfflineGameTest {
    evaluate(s,"document.querySelector('.difficulty-list button').click()");
    waitFor(s,"!!document.querySelector('.board') && !document.querySelector('.cell').disabled");
    String c=evaluate(s,"Array.from(document.querySelectorAll('.cell')).findIndex(c=>!c.innerText.trim())");cell=Integer.parseInt(c);
-   evaluate(s,"document.querySelector('[data-cell=\""+cell+"\"]').click()");
+   assertEquals("true",evaluate(s,"(()=>{const r=document.querySelector('.board').getBoundingClientRect();return r.width>0 && Math.abs(r.width-r.height)<=1})()"));
+   tap(s,"[data-cell=\""+cell+"\"]");
    waitFor(s,"!!document.querySelector('.cell.selected') && !document.querySelector('[aria-label=\"Ввести 3\"]').disabled");
    assertEquals("true",evaluate(s,"document.querySelector('.numpad').getBoundingClientRect().bottom <= innerHeight"));
    tap(s,"[aria-label=\"Ввести 3\"]");

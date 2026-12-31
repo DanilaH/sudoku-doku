@@ -1,6 +1,7 @@
 import type {Storage} from './storage';
 import {initialState,validateState,type State} from '../core/game';
 import {decodeProfile,encodeProfile,mergeProfiles} from '../core/profile';
+import {hasOwn} from '../core/compat';
 export interface Account {id:string;name?:string}
 export interface AccountAdapter {
  readonly available:boolean;
@@ -18,7 +19,7 @@ export class ProfileStorage implements Storage {
  get accountId(){return this.vault.active==='guest'?null:this.vault.active}
  async read(){
   if(!this.initialized){const raw=await this.base.read();if(raw){const value=JSON.parse(raw);if(value.format==='profiles-v1'){
-   if(typeof value.active!=='string'||!value.profiles||!Object.hasOwn(value.profiles,value.active))throw Error('Corrupt profiles');
+   if(typeof value.active!=='string'||!value.profiles||!hasOwn(value.profiles,value.active))throw Error('Corrupt profiles');
    for(const state of Object.values(value.profiles))validateState(state);this.vault=value;
   }else this.vault.profiles.guest=validateState(value);}this.initialized=true;}
   const state=this.vault.profiles[this.vault.active];return state?JSON.stringify(state):null;

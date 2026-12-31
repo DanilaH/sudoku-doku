@@ -2,7 +2,8 @@ import type {State} from './game';
 import {levels,type Difficulty} from './engine';
 export type Activity=Record<string,{level:Difficulty;ms:number}>;
 export function activityOf(s:State):Activity {
- const a=structuredClone(s.activity??{});
+ // Entries are replaced as a whole; only the mapping changes on a move.
+ const a={...s.activity};
  for(const r of s.results)a[r.gameId]={level:r.difficulty,ms:Math.max(a[r.gameId]?.ms??0,r.activeMs)};
  for(const g of [s.normal,...Object.values(s.daily)])if(g)a[g.id]={level:g.difficulty,ms:Math.max(a[g.id]?.ms??0,g.activeMs)};
  return a;

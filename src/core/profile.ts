@@ -4,6 +4,7 @@ import dailyRaw from '../../bank/daily-v2.jsonl?raw';
 import {newGame} from './game';
 import {levels,type Difficulty} from './engine';
 import {activityOf,legacyActivity,activityTotals} from './activity';
+import {hasOwn} from './compat';
 function pick(a:Game|null|undefined,b:Game|null|undefined):Game|null {
  if(!a)return b??null;if(!b)return a;
  if(a.id===b.id&&a.completed!==b.completed)return a.completed?a:b;
@@ -59,7 +60,7 @@ export async function decodeProfile(raw:string):Promise<State>{
  const resultRows=p.results[0].map((_:unknown,i:number)=>p.results.map((column:unknown[])=>column[i]));
  const results:State['results']=resultRows.map((r:any[])=>{const date=r[7]===null?undefined:new Date(r[7]*86400000).toISOString().slice(0,10);return {gameId:r[0]??`daily-v2-${date}`,puzzleId:longIds.get(r[1])??r[1],difficulty:r[2],activeMs:r[3],hints:r[4],completedAt:r[5],replay:Boolean(r[6]),...(date?{dailyDate:date}:{})}});
  const unpack=(g:any):Game|null=>{
-  if(!g||!Object.hasOwn(g,'done'))return g;
+  if(!g||!hasOwn(g,'done'))return g;
   const r=results[g.done];if(!r)throw Error('Corrupt completed session');
   const puzzle=catalog.get(r.puzzleId);if(!puzzle)throw Error('Обновите игру для загрузки новых задач');
   const base=newGame(puzzle,r.replay,r.gameId);

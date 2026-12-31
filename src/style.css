@@ -1726,3 +1726,51 @@ progress::-webkit-progress-value {
   .tools { margin-bottom:4px; }
   .tools button { min-height:44px; gap:2px; }
 }
+
+/* Factory WebViews predate aspect-ratio. Reserve a square even when the
+   board is empty or the active cell switches between a digit and notes. */
+@supports not (aspect-ratio: 1) {
+  .board-wrap::before { content: ""; display: block; padding-top: 100%; }
+  .board { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
+  .hint-grid { grid-template-rows: repeat(9, minmax(0, 1fr)); }
+  .hint-grid::before { content: ""; grid-area: 1 / 1; padding-top: 100%; }
+  .hint-grid > :first-child { grid-area: 1 / 1; }
+
+  .saved-overview { gap: 0; }
+  .saved-overview .board-preview { height: 76px; margin-right: 14px; grid-template-rows: repeat(9, minmax(0, 1fr)); }
+  @media (max-width: 720px) and (max-height: 700px) {
+    .page-home .saved-overview .board-preview { height: 56px; }
+  }
+  /* Grid supports gap on WebView 74; flex doesn't. */
+  @media (max-width: 720px) {
+    .game-layout { display: grid; grid-template-columns: minmax(0, 1fr); }
+    .board-wrap { justify-self: center; }
+  }
+}
+@supports not (width: min(100%, 460px)) {
+  .modal { width: 100%; max-width: 460px; }
+  @media (min-width: 721px) {
+    .app { padding: 12px 24px 24px; }
+  }
+  @media (max-width: 720px) {
+    .app { padding-left: 14px; padding-right: 14px; }
+    .cell { font-size: 24px; }
+    .notes i { font-size: 7px; }
+  }
+}
+@supports not (height: 100dvh) {
+  body, .boot { min-height: 100vh; }
+  .modal { max-height: calc(100vh - 40px); }
+  @media (max-width: 720px) {
+    .board-wrap { width: calc(100vh - 350px); min-width: 252px; max-width: 100%; }
+  }
+  @media (min-width: 520px) and (max-width: 720px) and (min-height: 701px) {
+    .board-wrap { width: calc(100vh - 250px); min-width: 274px; }
+  }
+  @media (orientation: landscape) and (max-height: 600px) and (min-width: 568px) {
+    .game-layout { grid-template-columns: minmax(0, calc(100vh - 140px)) minmax(260px, 1fr); }
+    .board-wrap { width: 100%; min-width: 0; }
+    .cell { font-size: calc((100vh - 146px) / 12); }
+    .notes i { font-size: calc((100vh - 190px) / 27); }
+  }
+}

@@ -1,3 +1,5 @@
+import { lastItem } from "./core/compat";
+import { bootError, bootPhase, observeScreen, requestBoard, savedInput } from "./startup";
 import {version as appVersion} from '../package.json';
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
@@ -207,6 +209,13 @@ export default function Doku() {
     !modal &&
     !adBusy &&
     !failure && !profileBusy;
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!loaded || bootFailure || modal || failure) return;
+    if (page === "home") return observeScreen("home", restored.current);
+    if (running) return observeScreen("board", restored.current);
+  }, [loaded, bootFailure, page, modal, running, failure, external]);
+
   function persist(next: State) {
     sref.current = next;
     setState(next);
@@ -217,6 +226,7 @@ export default function Doku() {
       setFailure(
         "Не удалось сохранить партию. Последнее подтверждённое сохранение осталось на устройстве.",
       );
+      bootError("save_failed");
       void event("save_failed", { code: "write" });
     }).finally(() => {
       pending.current--;
@@ -284,7 +294,7 @@ export default function Doku() {
         playSound(
           next.noteMode
             ? "note"
-            : next.undo.at(-1)?.kind === "erase"
+            : lastItem(next.undo)?.kind === "erase"
               ? "erase"
               : "input",
         );
@@ -309,6 +319,11 @@ export default function Doku() {
     }
     void persist(withGame(sref.current, next))
       .then(() => {
+        const move = lastItem(next.undo);
+        if (move?.kind === "input" && next.undo.length > prev.undo.length && next.redo !== prev.redo && !prev.redo.includes(move)) {
+          const entered = move.changes.find(c => c.after !== 0 && c.after !== c.before);
+          if (entered) savedInput(entered.after === next.solution[entered.cell]);
+        }
         if (next.completed && !before)
           void event("game_completed", {
             game_id: next.id,
@@ -356,17 +371,22 @@ export default function Doku() {
               },
             );
           });
+        bootPhase("platform");
         await platform.init();
+        bootPhase("storage");
         profileStore.current=new ProfileStorage(platform.storage());
         queue.current = new SaveQueue(profileStore.current);
         const saved = await queue.current.load();
         if (dead) return;
         setAccountId(profileStore.current.accountId);
         if (saved) {
+          restored.current = true;
           sref.current = saved;
           setState(saved);
         }
+        bootPhase("content");
         for (const p of puzzles) checkPuzzle(p);
+        bootPhase("render");
         setLoaded(true);
         platform.ready();
         void platform.ads.prepare();
@@ -377,6 +397,7 @@ export default function Doku() {
               ? e.message
               : "Не удалось прочитать сохранение. Данные не удалены. Попробуйте загрузить их снова.",
           );
+          bootError("load_failed");
           setBootFailure(true);
         }
       }
@@ -628,6 +649,7 @@ export default function Doku() {
       setModal({ kind: "new", level, replay: true });
       return;
     }
+    requestBoard("normal");
     const g = newGame(p, replay);
     clock.current = new ActiveClock();
     clockGame.current = g.id;
@@ -689,7 +711,8 @@ export default function Doku() {
       setAdBusy(false);
     }
   }
-  function resume(g: Game) {
+  function resume(g: Game, requested = false) {
+    if (!g.completed && !requested) requestBoard(g.dailyDate ? "resume_daily" : "resume");
     clock.current.setRunning(false, performance.now());
     checkpoint();
     void persist(
@@ -704,7 +727,9 @@ export default function Doku() {
   function daily(date: string) {
     if (date < DAILY_START || date > DAILY_END || date > today) return;
     setCalendarMonth(date.slice(0, 7));
-    resume(openDaily(sref.current, date));
+    const existing = sref.current.daily[date];
+    if (!existing?.completed) requestBoard(existing ? "resume_daily" : "daily");
+    resume(openDaily(sref.current, date), true);
   }
   function settings(patch: Partial<State["settings"]>) {
     void persist({
@@ -1087,7 +1112,7 @@ export default function Doku() {
                             void event("hint_used", {
                               technique:
                                 h.kind === "logical"
-                                  ? h.steps.at(-1)!.technique
+                                  ? lastItem(h.steps)!.technique
                                   : "none",
                               applied: false,
                             });
@@ -1465,7 +1490,7 @@ export default function Doku() {
                   void event("hint_used", {
                     technique:
                       modal.value.kind === "logical"
-                        ? modal.value.steps.at(-1)!.technique
+                        ? lastItem(modal.value.steps)!.technique
                         : "none",
                     applied: true,
                   });

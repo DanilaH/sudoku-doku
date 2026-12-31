@@ -114,6 +114,7 @@ public class OfflineGameTest {
     assertTrue("WebView below status bar", xy[1] >= top);
    });
    assertEquals("true",evaluate(s,"document.documentElement.scrollHeight <= innerHeight"));
+   assertEquals("true",evaluate(s,"document.querySelector('.day-stamp').getBoundingClientRect().right <= document.querySelector('.day-info').getBoundingClientRect().left"));
    screenshot("android-home-06.png");
    evaluate(s,"document.querySelector('.calendar-link').click()");
    waitFor(s,"!!document.querySelector('.page-daily')");Thread.sleep(250);screenshot("store-calendar.png");

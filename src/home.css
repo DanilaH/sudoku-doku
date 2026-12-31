@@ -176,15 +176,16 @@ html[data-theme="dark"] .page-home {
 }
 .daily-heading { display:grid; grid-template-columns:minmax(0,1fr) auto; min-height:var(--day-height); }
 .daily-panel button { border-radius:14px; color:var(--home-link); }
+/* Android 10's stock WebView stacks grid items inside a button. */
 .daily-action {
-  display:grid;
-  grid-template-columns:auto minmax(0,1fr) auto;
+  display:flex;
   align-items:center;
-  gap:12px;
+  justify-content:space-between;
   text-align:left;
   padding:8px 12px;
 }
 .day-stamp {
+  flex-shrink:0;
   display:flex;
   flex-direction:column;
   justify-content:center;
@@ -198,6 +199,7 @@ html[data-theme="dark"] .page-home {
   line-height:1.1;
 }
 .day-stamp small { margin-top:2px; font-size:11px; font-weight:500; }
+.day-info { flex:1; min-width:0; margin:0 12px; }
 .day-info strong, .day-info small { display:block; }
 .day-info strong { font-size:16px; color:var(--home-ink); }
 .day-info small { font-size:13px; line-height:1.2; margin-top:4px; color:var(--home-dim); }
@@ -285,7 +287,8 @@ html[data-theme="dark"] .page-home {
 }
 @media (max-width:390px), (max-height:550px) {
   .home-links button, .home-profile { font-size:13px; }
-  .daily-action { gap:7px; padding:7px 8px; }
+  .daily-action { padding:7px 8px; }
+  .day-info { margin:0 7px; }
   .day-stamp { width:54px; font-size:20px; }
   .day-info small { font-size:12px; }
   .calendar-link { width:77px; }

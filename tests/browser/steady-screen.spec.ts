@@ -99,6 +99,9 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 390, height: 844 }
       await mistake.tap();
       await key(page, "3").tap();
       await expect(page.getByRole("heading", { name: "Судоку решено" })).toBeVisible();
+      await expect(page.locator(".practice-progress")).toContainText("1 из 7");
+      await expect(page.locator(".practice-progress")).toContainText("пропуск в строке");
+      await expect(page.locator(".practice-steps .done")).toHaveCount(1);
       for (const part of [".win-mark", ".primary", ".text-button"]) {
         await expect(page.locator(".result " + part)).toBeInViewport({ ratio: 0.99 });
       }
@@ -111,6 +114,7 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 390, height: 844 }
       await page.locator(".result .text-button").tap();
       await expect(page.locator(".opening")).toContainText("Лёгкий уровень");
       await button(page, "Следующая задача").tap();
+      await expect(page.locator(".game-heading small")).toHaveText("Практика 2/7");
       await expect(page.locator(".game-heading")).toContainText("Лёгкий");
       await expect(page.locator(".board .cell.entry").first()).toBeEnabled();
       expect(await page.locator(".board .cell").allTextContents()).not.toEqual(

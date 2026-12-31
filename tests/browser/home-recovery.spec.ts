@@ -62,6 +62,9 @@ test.describe('Mobile home', () => {
     await expect(page.locator('.saved-overview')).toContainText('Осталось 37 клеток');
     await expect(preview).toHaveText(expected);
     await expect(page.locator('.board-preview button')).toHaveCount(0);
+    await expect(page.locator('.day-info')).toContainText('Средняя');
+    await expect(page.locator('.day-info')).toContainText('Игра сохранится');
+    await expect(page.locator('#month-goal')).toHaveText('Бронза 0/7');
     await page.getByRole('button', { name: 'Играть сегодня' }).tap();
     await expect(page.locator('.game-heading')).toContainText('2026-10-20');
     await back.tap();
@@ -69,6 +72,8 @@ test.describe('Mobile home', () => {
     await page.reload();
 
     await expect(page.getByRole('button', { name: 'Продолжить задачу дня' })).toBeInViewport();
+    await expect(page.locator('.day-info')).toContainText('Средняя');
+    await expect(page.locator('.day-info')).toContainText('Продолжить');
     await expect(preview).toHaveText(expected);
     await expect(page.locator('.saved-overview')).toContainText('Осталось 37 клеток');
     await page.screenshot({ path: 'artifacts/home-saved-daily.png' });
@@ -76,4 +81,31 @@ test.describe('Mobile home', () => {
     await expect(page.locator('.board .cell')).toHaveText(expected);
     await expect(page.locator('.game-heading')).not.toContainText('2026-10-20');
   });
+});
+
+test('a finished daily puzzle still shows the level and counts towards this month', async ({ page }) => {
+  await page.setViewportSize({width:320, height:568});
+  await page.clock.setFixedTime(new Date('2026-10-21T12:00:00'));
+  await page.goto('/');
+  await page.getByRole('button', {name:'Календарь', exact:true}).click();
+  await expect(page.locator('.calendar [aria-current="date"]')).toHaveAccessibleDescription('Сложный уровень');
+  await page.getByRole('button', {name:'Играть сегодня'}).click();
+  await page.locator('.board .entry').first().waitFor();
+  const {readFileSync} = await import('node:fs');
+  const puzzle = JSON.parse(readFileSync('bank/daily-v2.jsonl', 'utf8').split('\n')[2]);
+  await page.evaluate(async (solution: string) => {
+    for (const cell of document.querySelectorAll<HTMLButtonElement>('.board .entry')) {
+      cell.click();
+      await Promise.resolve();
+      document.querySelector<HTMLButtonElement>('[aria-label="Ввести ' + solution[Number(cell.dataset.cell)] + '"]')!.click();
+      await Promise.resolve();
+    }
+  }, puzzle.solution);
+  await page.locator('.result .primary:not(:disabled)').waitFor();
+  await page.locator('.top button').first().click();
+  await expect(page.locator('.day-info')).toContainText('Сложная');
+  await expect(page.locator('.day-info')).toContainText('Решено');
+  await expect(page.locator('#month-goal')).toHaveText('Бронза 1/7');
+  await expect(page.locator('.calendar-link')).toHaveAccessibleDescription('Бронза 1/7');
+  await expect(page.locator('.home-links')).toBeInViewport({ratio:0.99});
 });

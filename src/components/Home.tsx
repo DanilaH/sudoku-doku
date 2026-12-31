@@ -1,11 +1,13 @@
 import { PaperAccents } from "./PaperArt";
 import { DAILY_END, DAILY_START, dailyPuzzle } from "../core/daily";
 import { board, type Game, type State } from "../core/game";
+import { monthProgress } from "../core/trophies";
 import { openingPattern } from "../core/opening";
 import { formatTime } from "../core/time";
 import type { Difficulty } from "../core/engine";
 
 const levelName = { EASY: "Лёгкий", MEDIUM: "Средний", HARD: "Сложный" };
+const dayDifficulty = { EASY: "Лёгкая", MEDIUM: "Средняя", HARD: "Сложная" };
 const savedTitle = { EASY: "Лёгкая партия", MEDIUM: "Средний уровень", HARD: "Сложная партия" };
 const months = ["января", "февраля", "марта", "апреля", "мая", "июня",
   "июля", "августа", "сентября", "октября", "ноября", "декабря"];
@@ -91,11 +93,10 @@ export function Home({ state, today, disabled, start, resume, choose,
   const dayAction = !available ? "Задача на эту дату недоступна"
     : current?.completed ? "Посмотреть решённую задачу дня"
     : current ? "Продолжить задачу дня" : "Играть сегодня";
-  const dayInfo = !available ? "Дата вне календаря"
-    : current?.completed ? "Решено"
-    : current ? "Продолжить"
-    : saved ? "Ваша партия сохранится"
-    : levelName[dailyPuzzle(today).difficulty] + " уровень";
+  const dayLevel = available ? dayDifficulty[current?.difficulty ?? dailyPuzzle(today).difficulty] : null;
+  const dayStatus = current?.completed ? "Решено" : current ? "Продолжить"
+    : saved ? "Игра сохранится" : null;
+  const progress = available ? monthProgress(state.daily, today.slice(0, 7)) : null;
 
   return (
     <section className="home" aria-label="Главное меню">
@@ -129,12 +130,18 @@ export function Home({ state, today, disabled, start, resume, choose,
             </time>
             <span className="day-info" id="daily-summary">
               <strong>Задача дня</strong>
-              <small>{dayInfo}</small>
+              <small>{dayLevel ?? "Дата вне календаря"}</small>
+              {dayLevel && dayStatus && <small className="day-status">{dayStatus}</small>}
             </span>
             {available && <HomeIcon name={current?.completed ? "done" : "next"} />}
           </button>
-          <button className="calendar-link" onClick={calendar}>
+          <button className="calendar-link" onClick={calendar} aria-label="Календарь"
+            aria-describedby={progress ? "month-goal" : undefined}>
             <HomeIcon name="calendar" />Календарь
+            {progress && <small id="month-goal">
+              {progress.tier === 3 ? "Золото ✓"
+                : ["Бронза", "Серебро", "Золото"][progress.tier] + " " + progress.solved + "/" + progress.target}
+            </small>}
           </button>
         </div>
         {archived && (

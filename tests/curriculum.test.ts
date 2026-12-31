@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { puzzles } from '../src/core/bank';
-import { practiceStage } from '../src/core/curriculum';
+import { practiceSolved, practiceStage } from '../src/core/curriculum';
 import { guidance } from '../src/core/guidance';
 import { dailyPuzzle, openDaily } from '../src/core/daily';
 import { parse, solutions, solveLogic, units } from '../src/core/engine';
@@ -172,4 +172,15 @@ describe('ordinary easy practice', () => {
     s = withGame(s, newGame(bank[0], true));
     expect(nextPuzzle(bank, s, 'EASY')?.puzzle_id).toBe(bank[1].puzzle_id);
   });
+});
+
+it('counts only distinct ordinary practice wins, not the highest opened stage', () => {
+  const first = won(initialState()), second = won(first);
+  const skipped = second.results.find(r => r.puzzleId !== first.results[0].puzzleId)!;
+  const earlier = first.results[0];
+  expect(practiceSolved([skipped, skipped, { ...earlier, dailyDate: '2026-11-04' },
+    { ...earlier, replay: true }])).toBe(1);
+  let state = second;
+  for (let i = 2; i < 8; i++) state = won(state);
+  expect(practiceSolved(state.results)).toBe(7);
 });

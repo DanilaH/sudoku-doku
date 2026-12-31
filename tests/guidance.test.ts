@@ -35,6 +35,7 @@ describe("Guide the player on the current board", () => {
       expect(f.focus).toEqual([]);
       expect(f.blocked).toEqual([]);
     }
+    expect(guide.frames[1].text).toContain("Каждая цифра от 1 до 9 нужна один раз.");
     expect(guide.frames[2].text).toContain("3 справа от 1");
     const played = input({ ...g, selected: 65 }, 3);
     expect(guidance(played)).toMatchObject({ technique: "gap", cell: 80, digit: 4 });
@@ -75,7 +76,8 @@ describe("Guide the player on the current board", () => {
     expect(guide.frames.map(f => f.stage)).toEqual(["prompt", "reason", "reason", "answer"]);
     const [, row, column, answer] = guide.frames;
     expect(row.text).toBe("В третьей строке нужны 4, 6, 7, 8 и 9.");
-    expect(column.text).toBe("В девятом столбце есть 4, 6, 7 и 9. Что осталось?");
+    expect(column.text).toBe("В девятом столбце есть 4, 6, 7 и 9.");
+    expect(column.inlineOptions).toEqual([4, 6, 7, 8, 9]);
     expect(column.blocked).toEqual([4, 6, 7, 9].map(digit => ({ cell: 26, digit })));
     expect(column.focus).toContain(26);
     const witnesses = column.focus.filter(c => c !== 26);
@@ -103,6 +105,12 @@ describe("Guide the player on the current board", () => {
     expect(guide.technique).toBe("single");
     expect(guide.frames.map(f => f.blocked.length)).toEqual([0, 0, 2, 3, 0]);
     expect(guide.frames[0].focus).toEqual([guide.cell]);
+    const [, , first, last] = guide.frames;
+    expect(first.inlineOptions).toHaveLength(4);
+    expect(last.inlineOptions).toEqual(first.inlineOptions);
+    expect(last.blocked.slice(0, 2)).toEqual(first.blocked);
+    const remaining = last.inlineOptions!.filter(d => !last.blocked.some(b => b.digit === d));
+    expect(remaining).toEqual([guide.digit]);
   });
 
   it("explains why two possible positions eliminate a third in the same box", () => {
@@ -147,7 +155,8 @@ describe("Guide the player on the current board", () => {
     const guess = input({ ...g, selected: cell }, wrong);
     const correction = guidance(guess)!;
     expect(correction).toMatchObject({ technique: "error", cell, digit: 0 });
-    expect(correction.frames[1].text).toContain("по решению");
+    expect(correction.frames[1].text).toContain("6 и 8");
+    expect(correction.frames[2].text).toContain("оставьте эту клетку пустой");
   });
 
   it("does not invent a move for a finished or unsupported board", () => {

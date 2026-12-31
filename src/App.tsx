@@ -51,6 +51,8 @@ import {mergeProfiles} from './core/profile';
 import {Profile} from './components/Profile';
 import { guidance, type Guide } from "./core/guidance";
 import { offerOpening, openingBox, openingCell } from "./core/opening";
+import { practiceSize } from "./core/curriculum";
+import { PracticeProgress, usePracticeCue } from "./components/Practice";
 import { applyGuide, eraseMistake } from "./core/applyGuide";
 import { followUp, manualEntry, readFrame, resumeFrame } from "./core/help";
 import { GameTimer } from "./components/GameTimer";
@@ -181,6 +183,9 @@ export default function Doku() {
     actionRef = useRef<(key: string) => void>(() => {}),
     releaseLock = useRef<() => void>(() => {});
   const lastPlayTap = useRef<{x: number; y: number; at: number} | null>(null);
+  // A saved result can be visited many times. Only a win on this screen
+  // earns a single interstitial opportunity, never a restored or archived win.
+  const freshWin = useRef<string | null>(null);
   const [trace, setTrace] = useState<{ cell: number; erased: number; history: boolean } | null>(null);
   useEffect(() => {
     if (!trace) return;
@@ -217,6 +222,7 @@ export default function Doku() {
     setSuccess(null);
     setTrace(null);
     lastPlayTap.current = null;
+    freshWin.current = null;
   }, [game?.id, page]);
   const completed = Boolean(game?.completed);
   useEffect(() => { if (completed && page === "play") window.scrollTo({top:0,behavior:"instant"}); }, [completed,page]);
@@ -233,6 +239,9 @@ export default function Doku() {
   const activeGuide = running && openGuide?.gameId === game?.id ? openGuide : null;
   const frame = activeGuide?.guide.frames[activeGuide.index];
   const opening = running && openingId === game?.id && !activeGuide && !checked;
+  const coach = usePracticeCue(game, running && !opening && !activeGuide && !checked, clock.current);
+  const cue = coach.cue;
+  const retryOpening = useRef<string | null>(null);
   const restored = useRef(false);
   useEffect(() => {
     if (!loaded || bootFailure || modal || failure) return;
@@ -328,6 +337,7 @@ export default function Doku() {
   function checkBoard() {
     if (!game || !running) return;
     setOpeningId(null);
+    coach.dismiss();
     setOpenGuide(null);
     setSuccess(null);
     setChecked(true);
@@ -372,7 +382,8 @@ export default function Doku() {
     const timed = { ...prev, activeMs: clock.current.value(performance.now()) };
     const { game: updatedGame, eventName } = followUp(prev, fn(timed));
     let next = trackMove(prev, updatedGame);
-    if (opening && (next.entries !== prev.entries || next.help || next.noteMode ||
+    coach.dismiss();
+    if (opening && (next.entries !== prev.entries || next.help !== prev.help || next.noteMode ||
         next.inputMode === "digit" || (next.selected !== null && next.selected !== openingCell))) {
       setOpeningId(null);
     }
@@ -381,12 +392,29 @@ export default function Doku() {
     // A note, including its undo, leaves the proof on the board valid.
     const cell = next.entries === prev.entries ? -1 : next.entries.findIndex((d, i) => d !== prev.entries[i]);
     const changed = cell >= 0;
+    const afterCue = changed ? coach.takeCue(prev) : undefined;
     const warning = changed && ((state.settings.conflicts && conflicts(next).includes(cell)) ||
       (state.settings.autoCheck && errors(next).includes(cell)));
     const history = action === "history";
     const move = changed && !warning && !history ? completion(prev, next) : null;
     if (move?.closesGroup && !next.firstGroupDone) next = { ...next, firstGroupDone: true };
     const cleared = changed && !next.entries[cell] && !next.notes[cell];
+    // Retry the starter square only on an explicit correction. Undo and
+    // resume must not restart the first lesson.
+    if (changed) {
+      const retry = retryOpening.current === prev.id && cell === openingCell;
+      retryOpening.current = !history && (opening || retry) && cell === openingCell &&
+        next.entries[cell] && next.entries[cell] !== next.solution[cell] ? prev.id : null;
+      if (!history && cleared && !next.noteMode && !next.activeDigit) {
+        if (retry && !next.notes.some(Boolean) && next.inputMode !== "digit") {
+          next = { ...next, selected:null };
+          setOpeningId(next.id);
+        } else if (prev.entries[cell] !== prev.solution[cell] &&
+            (bad.includes(cell) || activeGuide?.guide.technique === "error") && coach.recover(next)) {
+          next = { ...next, selected:null };
+        }
+      }
+    }
     const affected = changed ? cell : history ? next.notes.findIndex((v, i) => v !== prev.notes[i]) : -1;
     setTrace((history && affected >= 0) || cleared
       ? { cell: affected, erased: cleared ? prev.entries[cell] : 0, history } : null);
@@ -395,8 +423,9 @@ export default function Doku() {
       setChecked(false);
     }
     setSuccess(move);
+    const won = next.completed && !before;
+    if (won) freshWin.current = next.id;
     if (!external && !adBusy && action !== "inspect") {
-      const won = next.completed && !before;
       const note = !changed && next.notes !== prev.notes && next.notes.some((v, i) => v !== prev.notes[i]);
       if (state.settings.sound) {
         if (won) playSound("win");
@@ -428,7 +457,11 @@ export default function Doku() {
     void persist(stage(withGame(sref.current, next), prev, next))
       .then(() => {
         const entered = manualEntry(prev, next);
-        if (entered) savedInput(entered.after === next.solution[entered.cell]);
+        if (entered) {
+          const correct = entered.after === next.solution[entered.cell];
+          savedInput(correct);
+          if (afterCue) void event("practice_cue_move", { ...gameInfo(next), ...afterCue, correct });
+        }
         if (eventName) guideEvent(eventName, next, prev.help?.pending);
         onSaved?.(next);
       })
@@ -712,6 +745,7 @@ export default function Doku() {
     requestBoard("normal");
     const base = newGame(p, replay);
     const offer = offerOpening(sref.current, base);
+    retryOpening.current = null;
     setOpeningId(offer ? base.id : null);
     const g = isAndroid() ? trackAttempt(base, source, offer) : base;
     clock.current = new ActiveClock();
@@ -750,9 +784,12 @@ export default function Doku() {
       }
     };
     if (!await committed()) return;
-    const reason = adEligibility(sref.current.ads, sref.current.results.length,
-      Date.now(), performance.now(), lastMono.current);
-    void event("ad_opportunity", {placement:"result",eligible:reason === "eligible",reason});
+    const reason = freshWin.current === origin.id
+      ? adEligibility(sref.current.ads, sref.current.results.length, Date.now(), performance.now(), lastMono.current)
+      : null;
+    // Consume before calling the SDK, including when it fails or has no fill.
+    freshWin.current = null;
+    if (reason) void event("ad_opportunity", {placement:"result",eligible:reason === "eligible",reason});
     if (reason === "eligible" && !foreground.blocked && transition.current) {
       try {
         await platform.ads.show(() => {
@@ -782,6 +819,7 @@ export default function Doku() {
   }
   function resume(g: Game, origin?:Origin) {
     if (failure || profileBusy) return;
+    retryOpening.current = null;
     setOpeningId(null);
     if (!g.completed && !origin) requestBoard(g.dailyDate ? "resume_daily" : "resume");
     const fresh = !!g.dailyDate && !sref.current.daily[g.dailyDate];
@@ -825,6 +863,7 @@ export default function Doku() {
   function eraseSelected(g: Game) {
     return g.selected !== null && wrong.includes(g.selected) ? eraseMistake(g) : erase(g);
   }
+  const followingPuzzle = page === "play" && game?.completed && !game.dailyDate ? nextPuzzle(puzzles, state, game.difficulty) : null;
   const followingDay = completed && game?.dailyDate ? nextDaily(state,game.dailyDate,today) : null;
   const onlyActiveLeft = modal?.kind === "new" && modal.replay && state.normal &&
     !state.normal.completed && state.normal.difficulty === modal.level &&
@@ -899,6 +938,7 @@ export default function Doku() {
             <strong>{labels[game.difficulty]}
               {game.dailyDate && <small>{game.dailyDate}</small>}
               {game.replay && <small>Повтор</small>}
+              {game.practiceStage && !completed && <small>Практика {game.practiceStage}/{practiceSize}</small>}
             </strong>
             <div className="clock">
               {state.settings.showTimer && (
@@ -1006,10 +1046,12 @@ export default function Doku() {
                           game.givens[c] ? "given" : "entry",
                           help?.classes ?? "",
                           opening && openingBox.includes(c) ? "opening-area" : "",
-                          !opening && !frame && state.settings.highlightAreas && related.includes(c)
+                          cue?.area.includes(c) ? "coach-area" : "",
+                          cue?.focus.includes(c) ? "coach-focus" : "",
+                          !cue && !opening && !frame && state.settings.highlightAreas && related.includes(c)
                             ? "related"
                             : "",
-                          !completed && !frame && same ? "same" : "",
+                          !completed && !cue && !frame && same ? "same" : "",
                           !completed && selected === c ? "selected" : "",
                           bad.includes(c) ? "bad" : repeats.includes(c) ? "conflict-peer" : "",
                           trace?.history && trace.cell === c ? "history-changed" : "",
@@ -1075,7 +1117,7 @@ export default function Doku() {
                 </div>
                 <div className="game-controls">
                   {completed ? (
-                    <div className={game.dailyDate ? "result daily-result" : "result"}>
+                    <div className={game.dailyDate ? "result daily-result reward-result" : game.practiceStage ? "result practice-result reward-result" : "result"}>
                       <div className="win-heading">
                         <WinMark />
                         <div>
@@ -1085,6 +1127,7 @@ export default function Doku() {
                           </p>
                         </div>
                       </div>
+                      {game.practiceStage && <PracticeProgress results={state.results} next={followingPuzzle?.practiceStage} />}
                       {game.dailyDate &&
                         (() => {
                           const p = monthProgress(
@@ -1121,7 +1164,7 @@ export default function Doku() {
                             : void leaveResult("new")
                         }
                       >
-                        {game.dailyDate ? followingDay ? `Задача за ${followingDay.split("-").reverse().join(".")}` : "На сегодня всё · В меню" : nextPuzzle(puzzles,state,game.difficulty) ? "Следующая задача" : "Повторить уровень"}
+                        {game.dailyDate ? followingDay ? `Задача за ${followingDay.split("-").reverse().join(".")}` : "На сегодня всё · В меню" : followingPuzzle ? "Следующая задача" : "Повторить уровень"}
                         <HomeIcon name="arrow" />
                       </button>
                       {game.dailyDate && <button className="text-button" disabled={adBusy} onClick={()=>{setCalendarMonth(game.dailyDate!.slice(0,7));setPage("daily")}}>К календарю</button>}
@@ -1153,9 +1196,11 @@ export default function Doku() {
                           <div className="start-instruction opening-cue" id="opening-cue" role="status">
                             <strong>Какой цифры не хватает в квадрате?</strong>
                             <span>{selected === openingCell
-                              ? "Выберите пропущенную цифру от 1 до 9"
+                              ? "Цифры от 1 до 9 не повторяются"
                               : "Нажмите на «?» и выберите цифру"}</span>
                           </div>
+                        ) : cue ? (
+                          <p className="start-instruction practice-cue" role="status">{cue.text}</p>
                         ) : checking ? (
                           <div className={`check-result ${wrong.length ? "warning" : "success"}`}>
                             <p role="status">{wrong.length

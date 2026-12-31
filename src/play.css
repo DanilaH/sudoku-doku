@@ -255,29 +255,29 @@ html[data-theme="dark"] .game-page {
 .result .primary svg { margin-left:8px; flex-shrink:0; }
 .result .text-button { padding:0 12px; margin-top:3px; }
 .result .month-reward { padding:8px; gap:4px; margin:0 0 10px; }
-.daily-result { padding-top:8px; }
-.daily-result .win-heading { display:flex; justify-content:center; align-items:center; margin-bottom:10px; }
-.daily-result .win-mark { height:48px; width:68px; margin:0 6px 0 0; overflow:visible; }
-.daily-result .win-sparks { display:none; }
-.daily-result h2 { font-size:21px; }
-.daily-result .result-caption { font-size:13px; margin-top:3px; }
-.daily-result .primary { padding:10px 6px; font-size:16px; }
-/* A monthly reward needs the same room as the regular win actions.
+.reward-result { padding-top:8px; }
+.reward-result .win-heading { display:flex; justify-content:center; align-items:center; margin-bottom:10px; }
+.reward-result .win-mark { height:48px; width:68px; margin:0 6px 0 0; overflow:visible; }
+.reward-result .win-sparks { display:none; }
+.reward-result h2 { font-size:21px; }
+.reward-result .result-caption { font-size:13px; margin-top:3px; }
+.reward-result .primary { padding:10px 6px; font-size:16px; }
+/* Progress needs the same room as the regular win actions.
    Stack the heading only where the control tracks already have space. */
 @media (min-height:740px) and (min-width:356px) {
   .game-page { --medal:92px; }
-  .result:not(.daily-result) { padding-top:18px; }
-  .result:not(.daily-result) .win-heading { margin-bottom:20px; }
+  .result:not(.reward-result) { padding-top:18px; }
+  .result:not(.reward-result) .win-heading { margin-bottom:20px; }
 }
 @media (min-height:740px) and (max-height:839px) {
   .game-page.monetized { --medal:64px; }
-  .monetized .result:not(.daily-result) { padding-top:10px; }
+  .monetized .result:not(.reward-result) { padding-top:10px; }
 }
 @media (min-height:840px) and (min-width:356px) {
-  .daily-result .win-heading { display:block; margin-bottom:14px; }
-  .daily-result .win-mark { width:auto; height:68px; margin:0 auto 8px; }
-  .daily-result .win-sparks { display:inline; }
-  .daily-result h2 { font-size:24px; }
+  .reward-result .win-heading { display:block; margin-bottom:14px; }
+  .reward-result .win-mark { width:auto; height:68px; margin:0 auto 8px; }
+  .reward-result .win-sparks { display:inline; }
+  .reward-result h2 { font-size:24px; }
 }
 .ad-slot { display:none; }
 @media (prefers-reduced-motion: no-preference) {
@@ -345,7 +345,7 @@ html[data-theme="dark"] .game-page {
   .result { padding:8px 2px 0; }
   .win-heading { margin-bottom:9px; }
   .game-page { --medal:64px; }
-  .daily-result .win-mark { width:48px; margin-right:0; }
+  .reward-result .win-mark { width:48px; margin-right:0; }
   .clock svg { display:none; }
   .result h2 { font-size:21px; }
   .result-caption { font-size:12px; margin:5px 0 0; }
@@ -380,3 +380,18 @@ html[data-theme="dark"] .game-page {
   .game-page { --key-height:42px; --gap:2px; --footer:38px; }
   .game-controls { --tool-height:42px; }
 }
+
+.practice-progress {
+  padding:9px 12px;
+  background:var(--cue-bg);
+  border-radius:12px;
+  margin-bottom:10px;
+  font-size:14px;
+  line-height:1.25;
+}
+.practice-progress > div { display:flex; align-items:center; justify-content:space-between; }
+.practice-steps { display:flex; flex:1; margin-left:10px; }
+.practice-steps i { height:6px; border-radius:4px; background:var(--line); flex:1; }
+.practice-steps i + i { margin-left:3px; }
+.practice-steps .done { background:var(--focus); }
+.practice-progress p { margin:5px 0 0; text-align:left; color:var(--muted); }

@@ -1,5 +1,5 @@
 import { board, errors, gameHint, type Game } from "./game";
-import { units, type Board, type Step } from "./engine";
+import { peers, units, type Board, type Step } from "./engine";
 
 type Candidate = { cell: number; digit: number };
 export interface GuideFrame {
@@ -9,8 +9,8 @@ export interface GuideFrame {
   focus: number[];
   blocked: Candidate[];
   candidates?: Candidate[];
-  // Multiple exclusions can be unreadable inside one mobile cell.
-  inlineExclusions?: number[];
+  // Keep all original choices visible while crossings eliminate them.
+  inlineOptions?: number[];
 }
 
 export interface Guide {
@@ -58,14 +58,22 @@ function correction(b: Board, cell: number): Guide {
   const d = b[cell];
   const u = through(cell).find(i => units[i].some(c => c !== cell && b[c] === d));
   const other = u === undefined ? undefined : units[u].find(c => c !== cell && b[c] === d);
+  // Local legality is not proof that any particular choice is correct.
+  // Other incorrect entries may have already ruled out the real digit.
+  const possible = all.filter(digit => !peers[cell].some(c => b[c] === digit));
+  const reason = possible.length === 1
+    ? "Повтора нет. Проверим другие клетки, прежде чем решать эту."
+    : "Без повтора сюда подходят " + digitList(possible) + ".";
   return {
     technique: "error", cell, digit: 0,
     frames: [
       frame("prompt", `Проверьте цифру ${d} в выделенной клетке.`, u ?? -1, [cell]),
       u !== undefined && other !== undefined
         ? frame("reason", `${at(u)} цифра ${d} повторяется.`, u, [cell, other])
-        : frame("reason", `Повтора нет, но по решению здесь нужна другая цифра.`, -1, [cell]),
-      frame("answer", `Сотрите ${d} в выделенной клетке и попробуйте снова.`, u ?? -1, [cell]),
+        : frame("reason", reason, -1, [cell]),
+      frame("answer", u === undefined
+        ? `Сотрите ${d}. Пока оставьте эту клетку пустой.`
+        : `Сотрите ${d} в выделенной клетке. Повторы запрещены.`, u ?? -1, [cell]),
     ],
   };
 }
@@ -80,7 +88,7 @@ function simple(b: Board): Guide | null {
       technique: "gap", cell, digit,
       frames: [
         frame("prompt", `Какой цифры не хватает ${locations[gap]}?`, gap),
-        frame("reason", "Проверьте цифры от 1 до 9. Впишите пропущенную.", gap),
+        frame("reason", "Каждая цифра от 1 до 9 нужна один раз.", gap),
         answer(b, gap, cell, digit),
       ],
     };
@@ -178,7 +186,12 @@ function single(b: Board, cell: number, digit: number, prior: Candidate[], frame
   let blocked = prior.filter(r => r.cell === cell);
   frames.push(frame(frames.length ? "reason" : "prompt", "Какая цифра подойдёт в выделенную клетку?", u, [cell], blocked));
   const ds = missing(b, u);
-  frames.push(frame("reason", `${at(u)} нужны ${digitList(ds)}.`, u, [cell], blocked));
+  const options = frame("reason", `${at(u)} нужны ${digitList(ds)}.`, u, [cell], blocked);
+  if (blocked.length) {
+    options.text = "Сверьте оставшиеся варианты.";
+    options.inlineOptions = ds;
+  }
+  frames.push(options);
 
   // Each crossing can rule out several digits at once. Explain the strongest
   // crossing first and never count a shared witness or prior elimination twice.
@@ -191,9 +204,9 @@ function single(b: Board, cell: number, digit: number, prior: Candidate[], frame
     const excluded = best.witnesses.map(c => b[c]).sort((a, b) => a - b);
     for (const d of excluded) rest.delete(d);
     blocked = [...blocked, ...excluded.map(digit => ({ cell, digit }))];
-    const text = `${at(best.unit)} есть ${digitList(excluded)}.` + (rest.size ? "" : " Что осталось?");
+    const text = `${at(best.unit)} есть ${digitList(excluded)}.`;
     const reason = frame("reason", text, u, [...best.witnesses, cell], blocked);
-    if (excluded.length > 1 && blocked.length === excluded.length) reason.inlineExclusions = excluded;
+    reason.inlineOptions = ds;
     frames.push(reason);
   }
   frames.push(answer(b, u, cell, digit));

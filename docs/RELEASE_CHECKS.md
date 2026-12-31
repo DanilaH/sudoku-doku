@@ -22,11 +22,11 @@ test_apk=android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.a
 python3 tools/release/check_apk.py "$candidate" --dist dist --gradle android/app/build.gradle
 ```
 
-Для точного обновления с 0.17.0 (код 24, коммит `f8ec033`) до 0.18.0 (код 25) укажите в `PREVIOUS_APK` путь к сохранённому тестовому APK, а в `CANDIDATE_SHA256` — проверенный отпечаток кандидата из отчёта сборки.
+Для точного обновления с 0.18.0 (код 25, коммит `0d32612`) до 0.18.1 (код 26) укажите в `PREVIOUS_APK` путь к сохранённому тестовому APK, а в `CANDIDATE_SHA256` — проверенный отпечаток кандидата из отчёта сборки.
 
 ```bash
 bash tools/release/upgrade.sh "$PREVIOUS_APK" \
-  3a3ce082839e37ed39fa4d32a91c990f7553c69567fefbb1d3cff2425a033a58 \
+  b15605b2633fd89a0e33946bd93594181ea8d63a9dd049e736f58c354b32e960 \
   "$candidate" "$CANDIDATE_SHA256" "$test_apk"
 ```
 

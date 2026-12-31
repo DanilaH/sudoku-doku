@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {readFileSync} from 'node:fs';
-import {initialState,newGame} from '../../src/core/game';
+import {initialState,newGame,withGame} from '../../src/core/game';
 const puzzle=JSON.parse(readFileSync('bank/puzzles-v1.jsonl','utf8').split('\n')[0]);
 const sdk=`window.sdkEvents=[];window.sdkHandlers={};window.YaGames={init:async()=>({features:{LoadingAPI:{ready:()=>sdkEvents.push('ready')},GameplayAPI:{start:()=>sdkEvents.push('start'),stop:()=>sdkEvents.push('stop')}},adv:{showBannerAdv:async()=>sdkEvents.push('banner'),hideBannerAdv:async()=>sdkEvents.push('hide'),showFullscreenAdv:({callbacks})=>{sdkEvents.push('ad');callbacks.onOpen();callbacks.onClose(true);callbacks.onClose(true)}},on:(n,f)=>{sdkHandlers[n]=f},off:(n)=>{delete sdkHandlers[n]}})};`;
 test('SDK markup, pause events, reliable storage and exactly one result ad',async({page})=>{
@@ -26,6 +26,48 @@ test('SDK markup, pause events, reliable storage and exactly one result ad',asyn
  const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('sudoku-doku-v1')!));expect(saved.results).toHaveLength(3);expect(saved.ads.impressions).toHaveLength(1);
 });
 test('SDK download failure still allows a local game',async({page})=>{await page.route('**/sdk.js',r=>r.abort());await page.goto('/');await page.getByRole('button',{name:'Начать лёгкую партию'}).click();await expect(page.locator('.board')).toBeVisible();await expect(page.getByText('Сохранено',{exact:true})).toBeAttached();expect(await page.evaluate(()=>Boolean(localStorage.getItem('sudoku-doku-v1')))).toBe(true)});
+for (const exit of ['header', 'result'] as const) {
+ test('reopening a finished day never requests ads after leaving via '+exit, async ({page})=>{
+   await page.route('**/sdk.js',r=>r.fulfill({contentType:'application/javascript',body:sdk}));
+   await page.clock.install({time:new Date('2026-10-19T12:00:00')});
+   const daily=JSON.parse(readFileSync('bank/daily-v2.jsonl','utf8').split('\n')[0]);
+   const game={...newGame(daily,false,'daily-v2-2026-10-19'),dailyDate:'2026-10-19'};
+   const cell=game.givens.indexOf(0);
+   game.entries=game.givens.map((digit,i)=>digit||i===cell ? 0 : game.solution[i]);
+   const previous=newGame(puzzle);
+   previous.completed=true;
+   previous.entries=previous.givens.map((d,i)=>d?0:previous.solution[i]);
+   const state=withGame(withGame(initialState(),previous),game);
+   await page.addInitScript(s=>localStorage.setItem('sudoku-doku-v1',JSON.stringify(s)),state);
+   await page.goto('/');
+   const requests=()=>page.evaluate(()=>(window as any).sdkEvents.filter((s:string)=>s==='ad').length);
+   const home=page.locator('.result .text-button').last();
+   const day=page.locator('.daily-action');
+   await day.click();
+   await page.locator('[data-cell="'+cell+'"]').click();
+   await page.getByRole('button',{name:'Ввести '+game.solution[cell],exact:true}).click();
+   await expect(page.locator('.result .primary')).toBeEnabled();
+   if(exit==='header') await page.locator('.top button').first().click();
+   else await home.click();
+   await expect(day).toBeVisible();
+   const expected=exit==='header'?0:1;
+   expect(await requests()).toBe(expected);
+   // Both exits from an old result must bypass ads even after the five-minute cap.
+   for(const action of [home,page.locator('.result .primary')]){
+     await page.clock.fastForward(310000);
+     await day.click();
+     await expect(page.locator('.result')).toBeVisible();
+     await action.click();
+     await expect(page.locator('.result')).toHaveCount(0);
+     expect(await requests()).toBe(expected);
+   }
+   await expect(page.locator('.board .entry').first()).toBeEnabled();
+   const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('sudoku-doku-v1')!));
+   expect(saved.results).toHaveLength(2);
+   expect(saved.ads.impressions).toHaveLength(expected);
+ });
+}
+
 const accountsSDK=sdk.replace('features:{',`getPlayer:async()=>({isAuthorized:()=>Boolean(window.user),getUniqueID:()=>window.user,getName:()=>window.user==='a'?'Данила':'Второй игрок',getData:async()=>{if(window.networkFailure)throw Error('offline');return {dokuProfile:window.cloud[window.user]}},setData:async(data)=>{if(window.networkFailure)throw Error('offline');window.cloud[window.user]=data.dokuProfile}}),auth:{openAuthDialog:async()=>{window.authCalls++;if(window.cancelAuth)throw Error('cancel');window.user='a'}},features:{`);
 test('optional login, guest transfer, separate accounts, network failure and another device',async({page,browser})=>{
  await page.route('**/sdk.js',r=>r.fulfill({contentType:'application/javascript',body:`window.user=null;window.authCalls=0;window.cloud={};${accountsSDK}`}));

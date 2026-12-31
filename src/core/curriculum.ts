@@ -1,4 +1,4 @@
-import type { PuzzleRef } from './game';
+import type { PuzzleRef, Result } from './game';
 import { LogicalSession, parse } from './engine';
 
 // IDs are stable across catalogue expansions. The annotated numbers are one-based
@@ -55,4 +55,27 @@ export function practiceOrder(bank: readonly PuzzleRef[], lastWin?: string) {
     if (puzzle) ordered.push(puzzle);
   }
   return ordered.concat(rest);
+}
+
+export const practiceSize = practice.length;
+
+// Replacing a board advances the queue without completing a lesson.
+export function practiceSolved(results: readonly Result[]) {
+  const solved = new Set(results.filter(r =>
+    r.difficulty === "EASY" && !r.dailyDate && !r.replay
+  ).map(r => r.puzzleId));
+  return practice.filter(p => solved.has(p.id)).length;
+}
+
+export function practiceGoal(stage?: number) {
+  switch (stage) {
+    case 1: return "Дальше ищем пропуск в квадрате";
+    case 2: return "Дальше ищем пропуск в строке";
+    case 3: return "Дальше выбираем из двух цифр";
+    case 4: return "Дальше сравним строку и столбец";
+    case 5: return "Дальше будет меньше готовых цифр";
+    case 6: return "Дальше ищем место для цифры";
+    case 7: return "Дальше закрепим все приёмы";
+    default: return "Можно решать обычные задачи";
+  }
 }

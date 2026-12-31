@@ -25,6 +25,7 @@ test("home illustrations share one accessible action and a guide cannot apply on
   await expect(target.locator(".guide-question")).toBeVisible();
   await expect(page.locator(".guide-panel")).toContainText("Нажмите на пустую клетку");
   await target.tap();
+  await expect(page.locator(".guide-panel p")).toHaveText("Каждая цифра от 1 до 9 нужна один раз. Впишите пропущенную.");
   await expect(page.getByLabel("Ввести 3", { exact: true })).toBeEnabled();
   await twiceInPlace(page, page.getByRole("button", { name: "Показать ответ" }));
   await expect(page.locator(".entered-digit")).toHaveCount(0);
@@ -45,6 +46,8 @@ test("a repeat tap on the hint slot never erases a wrong entry", async ({ page }
   await twiceInPlace(page, hint);
   await expect(target).toHaveText("1");
   await hint.tap();
+  await expect(page.locator(".guide-focus")).toHaveCount(2);
+  await expect(page.locator(".guide-panel p")).toContainText("повторяется");
   await page.getByRole("button", { name: "Как исправить" }).tap();
   await expect(target).toHaveText("1");
   await page.getByRole("button", { name: "Стереть ошибку", exact: true }).tap();
@@ -69,7 +72,7 @@ test("digit-first help keeps the answer separate from applying it on tall screen
   expect(Math.abs(close.x - slot.x)).toBeLessThan(4);
   await panel.locator(".guide-primary").tap();
   await expect(position).toHaveText("2 из 3");
-  await expect(panel.locator("p")).toHaveText("Выберите цифру и нажмите на пустую клетку.");
+  await expect(panel.locator("p")).toHaveText("Каждая цифра от 1 до 9 нужна один раз. Выберите цифру, затем клетку.");
   const reveal = panel.getByRole("button", { name: "Показать ответ" });
   const explanation = (await panel.locator("p").boundingBox())!;
   const revealBox = (await reveal.boundingBox())!;

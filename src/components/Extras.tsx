@@ -1,6 +1,9 @@
 import { useState } from "react";
+import { dailyPuzzle } from "../core/daily";
 import { monthProgress } from "../core/trophies";
 import type { Game } from "../core/game";
+const dailyLevels = { EASY: "Лёгкий уровень", MEDIUM: "Средний уровень", HARD: "Сложный уровень" };
+
 export function Calendar({
   daily,
   today,
@@ -91,11 +94,13 @@ export function Calendar({
         ))}
         {Array.from({ length: days }, (_, i) => {
           const date = `${month}-${String(i + 1).padStart(2, "0")}`,
-            g = daily[date];
+            g = daily[date],
+            locked = date > today || date < start || date > end;
           return (
             <button
               key={date}
-              disabled={date > today || date < start || date > end}
+              disabled={locked}
+              title={locked ? undefined : dailyLevels[g?.difficulty ?? dailyPuzzle(date).difficulty]}
               aria-label={`${date}${g?.completed ? ", решено" : g ? ", начато" : ""}`}
               aria-current={date === today ? "date" : undefined}
               onClick={() => open(date)}
@@ -133,7 +138,7 @@ const lessons = [
   ],
   [
     "Подсказки и отмена",
-    "Подсказка объясняет логический шаг. Просмотр бесплатен: счётчик растёт только после применения. Отмена возвращает и ввод, и связанные заметки.",
+    "«Проверить» найдёт ошибки даже без повторов. В подсказке нажмите «Объяснить», чтобы понять ход. В счёт идут только применённые подсказки.",
   ],
 ] as const;
 export function Tutorial({ done }: { done: () => void }) {

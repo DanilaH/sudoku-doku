@@ -73,6 +73,7 @@ test("the first long explanation uses one group of witnesses without revealing t
   await expect(page.locator(".guide-panel p")).toContainText("Что осталось?");
   await expect(page.locator(".guide-focus.given, .guide-focus .entered-digit")).toHaveCount(4);
   await expect(page.locator(".guide-panel p s")).toHaveText(["4","6","7","9"]);
+  await expect(page.locator(".guide-options b")).toHaveText("8");
   await expect(cell(page,26).locator(".guide-question")).toBeVisible();
   await expect(cell(page,26)).toHaveAccessibleName(/пусто.*исключены 4, 6, 7, 9/);
   await expect(go).toHaveAccessibleName("Показать ответ");

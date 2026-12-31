@@ -251,7 +251,8 @@ html[data-theme="dark"] .page-home {
 .day-info { flex:1; min-width:0; margin:0 12px; }
 .day-info strong, .day-info small { display:block; }
 .day-info strong { font-size:16px; color:var(--home-ink); }
-.day-info small { font-size:13px; line-height:1.2; margin-top:4px; color:var(--home-dim); }
+.day-info small { font-size:13px; line-height:1.2; margin-top:3px; color:var(--home-dim); }
+.day-info .day-status { color:var(--home-link); font-weight:500; }
 .daily-action svg { width:17px; }
 .calendar-link, .home-links button {
   display:flex;
@@ -263,7 +264,13 @@ html[data-theme="dark"] .page-home {
 .calendar-link {
   position:relative;
   font-size:12px;
-  width:88px;
+  width:104px;
+}
+.calendar-link small {
+  margin-top:3px;
+  font-size:12px;
+  font-variant-numeric:tabular-nums;
+  color:var(--home-dim);
 }
 .calendar-link::before {
   content:"";
@@ -274,7 +281,8 @@ html[data-theme="dark"] .page-home {
   width:1px;
   background:var(--home-line);
 }
-.calendar-link svg, .home-links svg { margin-bottom:6px; }
+.calendar-link svg { width:19px; height:19px; margin-bottom:3px; }
+.home-links svg { margin-bottom:6px; }
 .daily-panel .archive-resume {
   display:flex;
   align-items:center;
@@ -346,11 +354,12 @@ html[data-theme="dark"] .page-home {
 }
 @media (max-width:390px), (max-height:550px) {
   .home-links button, .home-profile { font-size:13px; }
-  .daily-action { padding:7px 8px; }
+  .daily-action { padding:5px 6px; }
   .day-info { margin:0 7px; }
   .day-stamp { width:54px; font-size:20px; }
   .day-info small { font-size:12px; }
-  .calendar-link { width:77px; }
+  .calendar-link { width:92px; }
+  .calendar-link small { font-size:11px; }
   .new-game .primary { font-size:16px; padding:8px 14px; }
 }
 @media (max-width:350px), (max-height:550px) {
@@ -358,6 +367,9 @@ html[data-theme="dark"] .page-home {
     padding-left:calc(14px + env(safe-area-inset-left, 0px));
     padding-right:calc(14px + env(safe-area-inset-right, 0px));
   }
+  .daily-action { padding:4px 2px 4px 6px; }
+  .day-info { margin:0 2px 0 6px; }
+  .daily-action svg { width:14px; }
   .home-profile { font-size:12px; }
   .home-profile svg { margin-right:3px; }
 }

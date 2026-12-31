@@ -1,3 +1,6 @@
+import { lastItem } from "./core/compat";
+import { bootError, bootPhase, observeScreen, requestBoard, savedInput } from "./startup";
+import {version as appVersion} from '../package.json';
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
 import { puzzles, checkPuzzle } from "./core/bank";
@@ -24,26 +27,31 @@ import {
   conflicts,
   withGame,
   nextPuzzle,
+  repeatPuzzle,
   type Game,
   type State,
 } from "./core/game";
 import { ActiveClock } from "./core/time";
 import { adEligibility, impression } from "./core/ads";
-import { SaveQueue, defaultStorage, yandexStorage } from "./platform/storage";
-import { initYandex, yandex } from "./platform/yandex";
+import { SaveQueue } from "./platform/storage";
 import {
   event,
   keepAwake,
   nativeLifecycle,
-  prepareAd,
-  showAd,
 } from "./platform";
 import { Native, isAndroid } from "./platform/native";
-import { DAILY_START, localDate, openDaily } from "./core/daily";
+import { DAILY_START, DAILY_END, dailyPuzzle, nextDaily, openDaily } from "./core/daily";
 import { playSound, stopSound } from "./platform/sound";
-import { Trophies } from "./components/Trophies";
+import { Trophy, Trophies } from "./components/Trophies";
 import { monthProgress } from "./core/trophies";
 import { Calendar, Tutorial, ErrorBoard } from "./components/Extras";
+import { bankProgress } from "./core/progress";
+import { Statistics } from "./components/Statistics";
+import { useToday, useTouchUI } from "./components/useDevice";
+import {platform} from './platform/adapter';
+import {ProfileStorage,fetchProfile,pushProfile} from './platform/accounts';
+import {mergeProfiles} from './core/profile';
+import {Profile} from './components/Profile';
 import "./style.css";
 const labels: Record<Difficulty, string> = {
   EASY: "Лёгкий",
@@ -67,18 +75,21 @@ type Page =
   | "home"
   | "play"
   | "settings"
+  | "profile"
   | "stats"
   | "privacy"
   | "daily"
   | "tutorial"
   | "trophies";
 type Modal =
+  | { kind: "difficulty" }
   | { kind: "new"; level: Difficulty; replay: boolean }
   | { kind: "hint"; value: Hint; index: number }
   | { kind: "check"; cells: number[] }
   | null;
 function Glyph({ name }: { name: string }) {
   const paths: Record<string, ReactNode> = {
+    calendar: <path d="M4 6h16v15H4zM8 3v6M16 3v6M4 11h16M8 15h2M14 15h2" />,
     back: <path d="m14 5-7 7 7 7" />,
     pause: (
       <>
@@ -137,6 +148,7 @@ function Glyph({ name }: { name: string }) {
   );
 }
 export default function Doku() {
+  const today = useToday(), touchUI = useTouchUI() || isAndroid();
   const [state, setState] = useState<State>(initialState),
     sref = useRef(state),
     queue = useRef<SaveQueue | null>(null);
@@ -144,6 +156,9 @@ export default function Doku() {
     [failure, setFailure] = useState(""),
     [bootFailure, setBootFailure] = useState(false),
     [saving, setSaving] = useState(false);
+  const profileStore=useRef<ProfileStorage|null>(null);
+  const [profileBusy,setProfileBusy]=useState(false),[syncMessage,setSyncMessage]=useState(''),[accountId,setAccountId]=useState<string|null>(null);
+  const profileLock=useRef(false);
   const [calendarMonth, setCalendarMonth] = useState<string | undefined>();
   const [page, setPage] = useState<Page>("home"),
     [modal, setModal] = useState<Modal>(null),
@@ -151,8 +166,8 @@ export default function Doku() {
     [external, setExternal] = useState(!document.hasFocus()),
     [platformPause, setPlatformPause] = useState(false),
     [adBusy, setAdBusy] = useState(false),
-    [clockMs, setClockMs] = useState(0),
-    [chosen, setChosen] = useState<Difficulty>("EASY");
+    [clockMs, setClockMs] = useState(0);
+  const pageRef=useRef(page);pageRef.current=page;
   const clock = useRef(new ActiveClock()),
     clockGame = useRef<string | null>(null),
     lastMono = useRef<number | null>(null),
@@ -178,8 +193,11 @@ export default function Doku() {
     tutorialOrigin.current = page;
     setPage("tutorial");
   }
+  const trophyOrigin = useRef<Page>("home");
+  function showTrophies() { trophyOrigin.current = page; setPage("trophies"); }
   const game = state.current;
   const completed = Boolean(game?.completed);
+  useEffect(() => { if (completed && page === "play") window.scrollTo({top:0,behavior:"instant"}); }, [completed,page]);
   const running =
     loaded &&
     page === "play" &&
@@ -190,17 +208,25 @@ export default function Doku() {
     !platformPause &&
     !modal &&
     !adBusy &&
-    !failure;
+    !failure && !profileBusy;
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!loaded || bootFailure || modal || failure) return;
+    if (page === "home") return observeScreen("home", restored.current);
+    if (running) return observeScreen("board", restored.current);
+  }, [loaded, bootFailure, page, modal, running, failure, external]);
+
   function persist(next: State) {
     sref.current = next;
     setState(next);
     pending.current++;
     setSaving(true);
-    const p = queue.current!.save(next);
+    const p = queue.current!.saveLocal(next);
     p.catch((e) => {
       setFailure(
         "Не удалось сохранить партию. Последнее подтверждённое сохранение осталось на устройстве.",
       );
+      bootError("save_failed");
       void event("save_failed", { code: "write" });
     }).finally(() => {
       pending.current--;
@@ -208,6 +234,42 @@ export default function Doku() {
     });
     return p;
   }
+  async function profileAction(action:'connect'|'sync'|'disconnect',background=false) {
+    if(profileLock.current||!profileStore.current||!queue.current)return;
+    profileLock.current=true;if(!background)setProfileBusy(true);setSyncMessage('');
+    try {
+      await queue.current.flush();
+      let next:State;
+      if(action==='disconnect')next=await profileStore.current.disconnect();
+      else {
+        const account=await platform.accounts.account(action==='connect');
+        if(!account)throw Error('Вход не выполнен. Можно продолжать играть без аккаунта.');
+        if(action==='sync'&&account.id!==profileStore.current.accountId)throw Error('Аккаунт изменился. Подключите нужный профиль. Текущий прогресс сохранён отдельно.');
+        const remote=await fetchProfile(platform.accounts,account.id);
+        if(background&&pageRef.current==='play')return;
+        setProfileBusy(true);
+        await queue.current.flush();
+        if(action==='connect')next=await profileStore.current.connect(account.id,remote,account.name);
+        else {next=remote?mergeProfiles(sref.current,remote):sref.current;await profileStore.current.write(JSON.stringify(next))}
+        // Commit locally before upload: a network failure must not erase a successful merge.
+      }
+      queue.current=new SaveQueue(profileStore.current);await queue.current.load();
+      sref.current=next;setState(next);setAccountId(profileStore.current.accountId);
+      if(background)setProfileBusy(false);
+      if(action!=='disconnect'){
+        await pushProfile(platform.accounts,profileStore.current.accountId!,next);
+        setSyncMessage('Сохранено в облаке');
+      }else setSyncMessage('Гостевой режим. Прогресс аккаунта сохранён отдельно.');
+    } catch(e){setSyncMessage(e instanceof Error&&/[А-Яа-яЁё]/.test(e.message)?e.message:'Облако недоступно. Прогресс сохранён на устройстве. Попробуйте ещё раз.')}
+    finally {profileLock.current=false;setProfileBusy(false)}
+  }
+  useEffect(()=>{
+    if(!loaded||!accountId||page==='play')return;
+    const sync=()=>{if(document.visibilityState==='visible')void profileAction('sync',true)};
+    const first=page==='home'?setTimeout(sync,1500):undefined;
+    const timer=setInterval(sync,60000);const online=()=>sync();window.addEventListener('online',online);
+    return()=>{clearTimeout(first);clearInterval(timer);window.removeEventListener('online',online)};
+  },[loaded,accountId,page]);
   function gameAction(fn: (g: Game) => Game) {
     if (failure || adBusy) return;
     const prev = sref.current.current;
@@ -232,7 +294,7 @@ export default function Doku() {
         playSound(
           next.noteMode
             ? "note"
-            : next.undo.at(-1)?.kind === "erase"
+            : lastItem(next.undo)?.kind === "erase"
               ? "erase"
               : "input",
         );
@@ -244,8 +306,25 @@ export default function Doku() {
         playSound("mode");
       else if (next.selected !== prev.selected) playSound("select");
     }
+    // Selection and input preferences are UI state. The next move/checkpoint saves them.
+    if (next.entries === prev.entries && next.notes === prev.notes &&
+        next.undo === prev.undo && next.redo === prev.redo &&
+        next.completed === prev.completed && next.hints === prev.hints) {
+      const current = sref.current;
+      const updated = {...current, current:next,
+        normal:next.dailyDate ? current.normal : next,
+        daily:next.dailyDate ? {...current.daily,[next.dailyDate]:next} : current.daily};
+      sref.current=updated;setState(updated);setClockMs(next.activeMs);
+      return;
+    }
     void persist(withGame(sref.current, next))
       .then(() => {
+        const move = lastItem(next.undo);
+        // Redo pushes the same move object back onto the undo stack.
+        if (move?.kind === "input" && next.undo.length > prev.undo.length && move !== lastItem(prev.redo)) {
+          const entered = move.changes.find(c => c.after !== 0 && c.after !== c.before);
+          if (entered) savedInput(entered.after === next.solution[entered.cell]);
+        }
         if (next.completed && !before)
           void event("game_completed", {
             game_id: next.id,
@@ -293,20 +372,25 @@ export default function Doku() {
               },
             );
           });
-        if (import.meta.env.MODE === "yandex") await initYandex();
-        queue.current = new SaveQueue(
-          import.meta.env.MODE === "yandex" ? yandexStorage : defaultStorage(),
-        );
+        bootPhase("platform");
+        await platform.init();
+        bootPhase("storage");
+        profileStore.current=new ProfileStorage(platform.storage());
+        queue.current = new SaveQueue(profileStore.current);
         const saved = await queue.current.load();
         if (dead) return;
+        setAccountId(profileStore.current.accountId);
         if (saved) {
+          restored.current = true;
           sref.current = saved;
           setState(saved);
         }
+        bootPhase("content");
         for (const p of puzzles) checkPuzzle(p);
+        bootPhase("render");
         setLoaded(true);
-        yandex.ready();
-        void prepareAd();
+        platform.ready();
+        void platform.ads.prepare();
       } catch (e) {
         if (!dead) {
           setFailure(
@@ -314,6 +398,7 @@ export default function Doku() {
               ? e.message
               : "Не удалось прочитать сохранение. Данные не удалены. Попробуйте загрузить их снова.",
           );
+          bootError("load_failed");
           setBootFailure(true);
         }
       }
@@ -363,7 +448,7 @@ export default function Doku() {
           hints: g.hints,
         });
     }
-    yandex.gameplay(running);
+    platform.gameplay(running);
     void keepAwake(running && state.settings.keepAwake).catch(() => {});
   }, [running, game?.id, state.settings.keepAwake]);
   useEffect(() => {
@@ -399,11 +484,12 @@ export default function Doku() {
           clock.current.setRunning(false, performance.now());
           checkpoint();
         }
+        if (active) window.dispatchEvent(new Event("doku-native-active"));
         setExternal(!active);
       },
       () => backRef.current(),
     );
-    const unYG = yandex.listen(
+    const unYG = platform.listen(
       () => setPlatformPause(true),
       () => setPlatformPause(false),
     );
@@ -417,6 +503,12 @@ export default function Doku() {
   }, [loaded]);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key !== "Escape" && !running) return;
+      if (modal) {
+        if (e.key === "Escape") { e.preventDefault(); setModal(null); }
+        return;
+      }
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLSelectElement ||
@@ -446,7 +538,7 @@ export default function Doku() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, []);
+  }, [running, page, modal]);
   useEffect(() => {
     const validSlot = running && window.innerHeight >= 740;
     const update = () => {
@@ -456,8 +548,7 @@ export default function Doku() {
         Boolean(r) &&
         r!.bottom <= window.innerHeight &&
         r!.top >= 0;
-      if (isAndroid())
-        void Native.banner({
+      void platform.ads.banner({
           visible,
           top: r?.top ?? 0,
           viewportWidth: window.innerWidth,
@@ -466,12 +557,9 @@ export default function Doku() {
           bottom: window.innerHeight - (r?.bottom ?? 0),
           left: r?.left ?? 0,
         }).catch(() => {});
-      else if (import.meta.env.MODE === "yandex")
-        void yandex.banner(visible).catch(() => {});
+
     };
-    const readyListener = isAndroid()
-      ? Native.addListener("adsReady", update)
-      : null;
+    const readyListener = platform.ads.listenReady(update);
     update();
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update);
@@ -482,8 +570,7 @@ export default function Doku() {
       ro.disconnect();
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update);
-      if (isAndroid())
-        void Native.banner({
+      void platform.ads.banner({
           visible: false,
           top: 0,
           viewportWidth: window.innerWidth,
@@ -492,11 +579,11 @@ export default function Doku() {
           bottom: 0,
           left: 0,
         }).catch(() => {});
-      else void yandex.banner(false).catch(() => {});
+
     };
   }, [running, page]);
   function back() {
-    if (adBusy) return;
+    if (adBusy || profileBusy) return;
     if (modal) {
       setModal(null);
       return;
@@ -513,6 +600,7 @@ export default function Doku() {
       setPage(tutorialOrigin.current);
       return;
     }
+    if (page === "trophies") { setPage(trophyOrigin.current); return; }
     if (page === "privacy") {
       setPage("settings");
       return;
@@ -557,11 +645,12 @@ export default function Doku() {
     if (failure) return;
     const p =
       nextPuzzle(puzzles, sref.current, level) ??
-      (replay ? puzzles.find((p) => p.difficulty === level) : null);
+      (replay ? repeatPuzzle(puzzles, sref.current, level) : null);
     if (!p) {
       setModal({ kind: "new", level, replay: true });
       return;
     }
+    requestBoard("normal");
     const g = newGame(p, replay);
     clock.current = new ActiveClock();
     clockGame.current = g.id;
@@ -585,7 +674,7 @@ export default function Doku() {
     }
     start(level);
   }
-  async function leaveResult(target: "home" | "new") {
+  async function leaveResult(target: "home" | "new" | "daily") {
     if (transition.current || failure) return;
     transition.current = true;
     setAdBusy(true);
@@ -605,7 +694,7 @@ export default function Doku() {
         reason,
       });
       if (reason === "eligible")
-        await showAd(() => {
+        await platform.ads.show(() => {
           lastMono.current = performance.now();
           void persist({
             ...sref.current,
@@ -613,7 +702,8 @@ export default function Doku() {
             ads: impression(sref.current.ads, Date.now()),
           }).catch(() => {});
         });
-      if (target === "new") start(game!.difficulty);
+      if (target === "daily") { const next = nextDaily(sref.current, game!.dailyDate!, today); if (next) daily(next); else setPage("home"); }
+      else if (target === "new") start(game!.difficulty);
       else setPage("home");
     } catch {
       setFailure("Не удалось сохранить результат. Повторите сохранение.");
@@ -622,7 +712,8 @@ export default function Doku() {
       setAdBusy(false);
     }
   }
-  function resume(g: Game) {
+  function resume(g: Game, requested = false) {
+    if (!g.completed && !requested) requestBoard(g.dailyDate ? "resume_daily" : "resume");
     clock.current.setRunning(false, performance.now());
     checkpoint();
     void persist(
@@ -635,7 +726,11 @@ export default function Doku() {
     setPage("play");
   }
   function daily(date: string) {
-    resume(openDaily(sref.current, date));
+    if (date < DAILY_START || date > DAILY_END || date > today) return;
+    setCalendarMonth(date.slice(0, 7));
+    const existing = sref.current.daily[date];
+    if (!existing?.completed) requestBoard(existing ? "resume_daily" : "daily");
+    resume(openDaily(sref.current, date), true);
   }
   function settings(patch: Partial<State["settings"]>) {
     void persist({
@@ -654,6 +749,11 @@ export default function Doku() {
           ...(state.settings.autoCheck ? errors(game) : []),
         ]
       : [];
+  const progress = bankProgress(puzzles,state.results), reward = monthProgress(state.daily,today.slice(0,7));
+  const earnedYear = Array.from({length:12},(_,i)=>`${today.slice(0,4)}-${String(i+1).padStart(2,"0")}`).filter(m=>monthProgress(state.daily,m).tier>0).length;
+  const archivedGame = Object.values(state.daily).filter(g => !g.completed && g.dailyDate !== today).sort((a,b)=>(b.updatedAt??0)-(a.updatedAt??0))[0];
+  const followingDay = game?.dailyDate ? nextDaily(state,game.dailyDate,today) : null;
+  const dailyAvailable = today >= DAILY_START && today <= DAILY_END;
   if (!loaded)
     return (
       <main className="boot">
@@ -680,7 +780,7 @@ export default function Doku() {
         )
           playSound("mode");
       }}
-      className={`app page-${page} ${page === "play" ? "game-page" : ""} ${isAndroid() || import.meta.env.MODE === "yandex" ? "monetized" : ""} ${state.settings.largeDigits ? "large-digits" : ""}`}
+      className={`app page-${page} ${page === "play" ? "game-page" : ""} ${platform.adsAvailable ? "monetized" : ""} ${state.settings.largeDigits ? "large-digits" : ""}`}
     >
       <header className="top">
         <button
@@ -691,7 +791,7 @@ export default function Doku() {
               ? "Настройки"
               : (page === "settings" && settingsOrigin.current === "play") ||
                   page === "tutorial" ||
-                  page === "privacy"
+                  page === "privacy" || page === "trophies"
                 ? "Назад"
                 : "На главную"
           }
@@ -699,6 +799,7 @@ export default function Doku() {
           <Glyph name={page === "home" ? "settings" : "back"} />
         </button>
         <span className="wordmark">Судоку</span>
+        {page === "home" && <button className="home-profile" aria-label="Профиль" onClick={()=>setPage("profile")}>{state.profile?.name || "Профиль"}</button>}
         <span className="save-status" role="status" aria-live="off">
           {saving ? "Сохраняем…" : "Сохранено"}
         </span>
@@ -736,7 +837,7 @@ export default function Doku() {
                 return;
               }
               void queue
-                .current!.save(sref.current)
+                .current!.saveLocal(sref.current)
                 .then(() => setFailure(""))
                 .catch(() => {});
             }}
@@ -752,102 +853,51 @@ export default function Doku() {
         >
           {page === "home" && (
             <section className="home">
-              <div className="intro">
-                <h1>Судоку</h1>
-              </div>
-              {state.normal && !state.normal.completed && (
-                <div className="resume-card">
-                  <div className="resume-meta">
-                    <h2>{labels[state.normal.difficulty]} уровень</h2>
-                    <span>{time(state.normal.activeMs)}</span>
-                  </div>
-                  <div className="resume-progress">
-                    <span
-                      style={{
-                        width: `${(board(state.normal).filter(Boolean).length / 81) * 100}%`,
-                      }}
-                    />
-                  </div>
-                  <p>
-                    {board(state.normal).filter(Boolean).length} из 81 клеток
-                    заполнено
-                  </p>
-                  <button
-                    className="primary continue"
-                    disabled={Boolean(failure)}
-                    onClick={() => resume(state.normal!)}
-                  >
-                    Продолжить партию <span>→</span>
-                  </button>
-                </div>
-              )}
-              <div className="new-game">
-                <h2>Новая игра</h2>
-                <div className="levels" role="group" aria-label="Сложность">
-                  {levels.map((l) => (
-                    <button
-                      key={l}
-                      aria-pressed={chosen === l}
-                      className={chosen === l ? "active" : ""}
-                      onClick={() => setChosen(l)}
-                    >
-                      {labels[l]}
-                    </button>
-                  ))}
-                </div>
 
-                <button
-                  className={`primary ${state.normal && !state.normal.completed ? "secondary" : ""}`}
-                  disabled={Boolean(failure)}
-                  onClick={() => requestNew(chosen)}
-                >
-                  Начать игру <span>→</span>
-                </button>
+              <div className="home-columns">
+                <section className="session-card new-game">
+                  {state.normal && !state.normal.completed ? <>
+                    <div className="saved-overview">
+                      <BoardPreview game={state.normal} />
+                      <div><span className="eyebrow">ВАША ПАРТИЯ</span>
+                        <h2>{labels[state.normal.difficulty]} уровень</h2>
+                        <span>{time(state.normal.activeMs)}</span>
+                        <p className="preview-caption">Сохранённое поле</p>
+                      </div>
+                    </div>
+
+                    <button className="primary continue" disabled={Boolean(failure)} onClick={() => resume(state.normal!)}>Продолжить партию <span>→</span></button>
+                    <button className="primary secondary" disabled={Boolean(failure)} onClick={() => setModal({kind:"difficulty"})}>Новая игра</button>
+                  </> : <>
+                    <h2 className="new-session-title">Обычные задачи</h2>
+                    <button className="primary" disabled={Boolean(failure)} onClick={() => setModal({kind:"difficulty"})}>Новая игра <span>→</span></button>
+
+                  </>}
+                  <div className="bank-progress"><span>Решено {progress.solved} из {progress.total}</span><progress value={progress.solved} max={progress.total} aria-label="Прогресс обычных задач" /></div>
+                </section>
+                <section className="daily-panel">
+                  <div className="daily-heading"><div><h2>Задача дня</h2><p>{new Date(today+"T12:00:00").toLocaleDateString("ru",{day:"numeric",month:"long"})}{dailyAvailable ? ` · ${labels[(state.daily[today] ?? dailyPuzzle(today)).difficulty]}` : ""}</p></div><button className="calendar-link" onClick={() => {setPage("daily");}}><Glyph name="calendar" />Календарь</button></div>
+                  <button className="primary secondary" disabled={!dailyAvailable} onClick={() => daily(today)}>{!dailyAvailable ? "Нужен новый банк задач" : state.daily[today]?.completed ? "Решено ✓" : state.daily[today] ? "Продолжить задачу дня" : "Играть сегодня"}</button>
+                  {archivedGame && <button className="archive-resume" disabled={Boolean(failure)} onClick={() => resume(archivedGame)}>Продолжить {archivedGame.dailyDate!.split('-').reverse().join('.')} →</button>}
+                  <button className="home-medal" onClick={showTrophies}>
+                    <Trophy tier={reward.tier} month={Number(today.slice(5,7))} />
+                    <span><strong>{reward.tier===3 ? "Золото получено" : `До ${["бронзы","серебра","золота"][reward.tier]}: ${reward.target-reward.solved} задач`}</strong><small>Медали за {today.slice(0,4)} год: {earnedYear}/12</small></span>
+                  </button>
+                </section>
               </div>
-              <button
-                className="daily-card"
-                onClick={() => {
-                  setCalendarMonth(undefined);
-                  setPage("daily");
-                }}
-              >
-                <span className="date-badge" aria-hidden="true">
-                  <small>
-                    {new Date()
-                      .toLocaleDateString("ru", { month: "short" })
-                      .replace(".", "")}
-                  </small>
-                  {new Date().getDate()}
-                </span>
-                <span>
-                  <strong>Задача дня</strong>
-                  <small>
-                    {new Date().toLocaleDateString("ru", {
-                      day: "numeric",
-                      month: "long",
-                    })}{" "}
-                    ·{" "}
-                    {state.daily[localDate()]?.completed
-                      ? "Решено ✓"
-                      : state.daily[localDate()]
-                        ? "Продолжить"
-                        : "Новое поле каждый день"}
-                  </small>
-                </span>
-                <span>→</span>
-              </button>
               <nav className="home-links">
                 <button onClick={showTutorial}>Как играть</button>
                 <button onClick={() => setPage("stats")}>Статистика</button>
-                <button onClick={() => setPage("trophies")}>Трофеи</button>
-                <button onClick={showSettings}>Настройки</button>
+                <button onClick={showTrophies}>Трофеи</button>
+
               </nav>
-              <p className="footnote">900 задач · 3 уровня сложности</p>
             </section>
           )}
+
           {page === "play" && game && (
-            <section className="play">
+            <section className={`play ${completed ? "play-completed" : ""}`}>
               <div className="game-heading">
+                {!completed && <p className="start-instruction" aria-live="polite">{game.selected !== null && game.givens[game.selected] ? "Исходная цифра — менять нельзя" : game.noteMode ? "Заметки включены — отмечайте кандидатов" : game.inputMode === "digit" ? game.activeDigit ? `Цифра ${game.activeDigit} выбрана — нажимайте клетки` : "Выберите цифру, затем клетки" : "Выберите пустую клетку, затем цифру"}</p>}
                 <div>
                   <span className="eyebrow">
                     {game.dailyDate ? `${game.dailyDate} · ` : ""}
@@ -916,11 +966,11 @@ export default function Doku() {
                           }
                         >
                           {d ? (
-                            <span key={d}>{d}</span>
+                            <span className={game.givens[c] ? "given-digit" : "entered-digit"} key={d}>{d}</span>
                           ) : (
                             <span className="notes">
                               {Array.from({ length: 9 }, (_, i) => (
-                                <i key={i}>
+                                <i key={`${i}:${Boolean(game.notes[c] & (1 << (i + 1)))}`} className={game.notes[c] & (1 << (i + 1)) ? "note-present" : ""}>
                                   {game.notes[c] & (1 << (i + 1)) ? i + 1 : ""}
                                 </i>
                               ))}
@@ -968,7 +1018,7 @@ export default function Doku() {
                           return (
                             <button
                               className="month-reward"
-                              onClick={() => setPage("trophies")}
+                              onClick={showTrophies}
                             >
                               <span>
                                 Месяц: {p.solved}/{p.total}
@@ -1005,12 +1055,13 @@ export default function Doku() {
                         disabled={saving || adBusy || Boolean(failure)}
                         onClick={() =>
                           game.dailyDate
-                            ? setPage("daily")
+                            ? void leaveResult(followingDay ? "daily" : "home")
                             : void leaveResult("new")
                         }
                       >
-                        {game.dailyDate ? "К календарю →" : "К новой игре →"}
+                        {game.dailyDate ? followingDay ? `Задача за ${followingDay.split("-").reverse().join(".")} →` : "На сегодня всё · В меню" : nextPuzzle(puzzles,state,game.difficulty) ? "Следующая задача →" : "Повторить уровень →"}
                       </button>
+                      {game.dailyDate && <button className="text-button" disabled={adBusy} onClick={()=>{setCalendarMonth(game.dailyDate!.slice(0,7));setPage("daily")}}>К календарю</button>}
                       <button
                         className="text-button"
                         disabled={adBusy || Boolean(failure)}
@@ -1062,7 +1113,7 @@ export default function Doku() {
                             void event("hint_used", {
                               technique:
                                 h.kind === "logical"
-                                  ? h.steps.at(-1)!.technique
+                                  ? lastItem(h.steps)!.technique
                                   : "none",
                               applied: false,
                             });
@@ -1189,7 +1240,7 @@ export default function Doku() {
                   )}
                 </div>
               </div>
-              {(isAndroid() || import.meta.env.MODE === "yandex") &&
+              {(platform.adsAvailable) &&
                 !completed && (
                   <div
                     ref={banner}
@@ -1279,7 +1330,7 @@ export default function Doku() {
               ).map(([title, items]) => (
                 <section className="settings-group" key={title}>
                   <h2>{title}</h2>
-                  {items.map(([key, label, description]) => (
+                  {items.filter(([key])=>key!=="keepAwake" || touchUI).map(([key, label, description]) => (
                     <label className="setting" key={key}>
                       <span>
                         <strong>{label}</strong>
@@ -1297,85 +1348,41 @@ export default function Doku() {
               <button className="text-button" onClick={showTutorial}>
                 Как играть →
               </button>
-              <h2>Управление с клавиатуры</h2>
+              {!touchUI && <><h2>Управление с клавиатуры</h2>
               <p className="help">
                 Стрелки — выбор клетки. 1–9 — ввод.
                 <br />N — заметки. Delete — стереть.
                 <br />Z — отменить. Y — повторить. Esc — назад.
-              </p>
+              </p></>}
               <button
                 className="text-button"
                 onClick={() => setPage("privacy")}
               >
                 Конфиденциальность и данные →
               </button>
-              <p className="footnote">Версия 0.4 · Банк 1</p>
+              <p className="footnote">Версия {appVersion} · Банк 2 · Ежедневные 2</p>
             </section>
           )}
-          {page === "stats" && (
-            <section className="simple">
-              <h1>Статистика</h1>
-              <div className="total">
-                <strong>
-                  {state.results.filter((r) => !r.dailyDate).length}
-                </strong>
-                <span>решённых партий</span>
-              </div>
-              {levels.map((l) => {
-                const rs = state.results.filter(
-                  (r) => !r.dailyDate && r.difficulty === l,
-                );
-                const best = (hints: boolean) => {
-                  const filtered = rs.filter((r) => r.hints > 0 === hints);
-                  return filtered.length
-                    ? time(Math.min(...filtered.map((r) => r.activeMs)))
-                    : "—";
-                };
-                return (
-                  <div className="stats-row" key={l}>
-                    <h2>
-                      {labels[l]} <small>{rs.length} решено</small>
-                    </h2>
-                    <dl>
-                      <div>
-                        <dt>Лучшее без подсказок</dt>
-                        <dd>{best(false)}</dd>
-                      </div>
-                      <div>
-                        <dt>С подсказками</dt>
-                        <dd>{best(true)}</dd>
-                      </div>
-                    </dl>
-                  </div>
-                );
-              })}
-              <div className="total daily-total">
-                <strong>
-                  {state.results.filter((r) => r.dailyDate).length}
-                </strong>
-                <span>ежедневных задач решено</span>
-              </div>
-              <p className="footnote">
-                Результаты хранятся на этом устройстве.
-                <br />
-                Время рекламы и пауз не учитывается.
-              </p>
-            </section>
-          )}
+          {page === "profile" && <Profile key={`${accountId}:${state.profile?.updatedAt}`} state={state} accountId={accountId} available={platform.accounts.available} busy={profileBusy} message={syncMessage}
+            rename={name=>{void persist({...sref.current,revision:sref.current.revision+1,profile:{name,updatedAt:Date.now()}})}}
+            connect={()=>void profileAction('connect')} sync={()=>void profileAction('sync')} disconnect={()=>void profileAction('disconnect')} trophies={showTrophies} />}
+          {page === "stats" && <Statistics state={state} />}
           {page === "daily" && (
             <Calendar
               daily={state.daily}
-              today={localDate()}
+              today={today}
+              end={DAILY_END}
               start={DAILY_START}
               open={daily}
               initialMonth={calendarMonth}
-              trophies={() => setPage("trophies")}
+              onMonthChange={setCalendarMonth}
+              trophies={showTrophies}
             />
           )}
           {page === "trophies" && (
             <Trophies
               daily={state.daily}
-              today={localDate()}
+              today={today < DAILY_END ? today : DAILY_END}
               start={DAILY_START}
               open={(month) => {
                 setCalendarMonth(month);
@@ -1387,48 +1394,28 @@ export default function Doku() {
           {page === "privacy" && (
             <section className="simple">
               <h1>Конфиденциальность</h1>
-              <p>
-                Партия, заметки, настройки и статистика сохраняются на
-                устройстве. Удаление приложения или данных браузера может
-                удалить прогресс.
-              </p>
-              <p>
-                Обычная веб-версия не отправляет игровую аналитику и не
-                подключает рекламные сети.
-              </p>
-              <p>
-                Android-версия использует Yandex Mobile Ads для рекламы.
-                AppMetrica включается только при настроенном ключе приложения и
-                собирает технические сведения, события игры и ошибки. Геолокация
-                и контакты не запрашиваются. Рекламный SDK может обрабатывать
-                рекламный идентификатор, сведения об устройстве и сетевом
-                подключении.
-              </p>
-              <p>
-                В Яндекс Играх применяются SDK платформы, её реклама и правила
-                обработки данных.
-              </p>
-              <p>
-                <a
-                  href="https://yandex.ru/legal/confidential/"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Политика конфиденциальности Яндекса
-                </a>
-              </p>
-              <p className="footnote">
-                Политика владельца и контакт для обращений должны быть указаны
-                перед публикацией приложения.
-              </p>
+              <p>Имя профиля, партии, заметки, настройки и статистика сохраняются на устройстве. Удаление приложения или его данных может удалить прогресс.</p>
+              {platform.accounts.available && <p>По вашему желанию профиль и прогресс сохраняются в облаке платформы. Отключение облака не удаляет ранее отправленные данные.</p>}
+              {platform.id === 'rustore' || isAndroid() ? <>
+                <p>Для рекламы используется Yandex Mobile Ads, для статистики работы игры и диагностики ошибок — AppMetrica. Эти сервисы могут обрабатывать рекламные и технические идентификаторы, IP-адрес, сведения об устройстве, события использования и ошибки.</p>
+                <p>Имя локального профиля, полное поле и заметки не передаются в игровые события аналитики. Доступ к контактам и точной геолокации не запрашивается.</p>
+              </> : <p>{platform.id === 'yandex' ? 'В Яндекс Играх используются SDK платформы, её реклама и правила обработки данных.' : 'Обычная веб-версия не подключает рекламные сети и игровую аналитику.'}</p>}
+              <p><a href="https://danilah.github.io/sudoku-doku/privacy.html" target="_blank" rel="noreferrer">Политика конфиденциальности</a></p>
+              <p><a href="https://yandex.ru/legal/confidential/" target="_blank" rel="noreferrer">Политика конфиденциальности Яндекса</a></p>
+              <p>Разработчик: Хитев Данила Сергеевич.<br/><a href="mailto:hityov.danila@yandex.ru">hityov.danila@yandex.ru</a></p>
             </section>
           )}
         </div>
       </div>
       {modal && (
-        <ModalView close={() => setModal(null)}>
+        <ModalView key={modal.kind} close={() => setModal(null)}>
           <>
-            {modal.kind === "new" ? (
+            {modal.kind === "difficulty" ? (
+              <>
+                <h2>Выберите сложность</h2>
+                <div className="difficulty-list">{levels.map(level => <button key={level} aria-label={labels[level]} onClick={() => requestNew(level)}><span>{labels[level]}</span><small>{bankProgress(puzzles,state.results,level).solved}/{bankProgress(puzzles,state.results,level).total}</small><span>→</span></button>)}</div>
+              </>
+            ) : modal.kind === "new" ? (
               <>
                 <span className="eyebrow">НОВАЯ ПАРТИЯ</span>
                 <h2>
@@ -1504,7 +1491,7 @@ export default function Doku() {
                   void event("hint_used", {
                     technique:
                       modal.value.kind === "logical"
-                        ? modal.value.steps.at(-1)!.technique
+                        ? lastItem(modal.value.steps)!.technique
                         : "none",
                     applied: true,
                   });
@@ -1556,9 +1543,9 @@ export default function Doku() {
           </>
         </ModalView>
       )}
-      {adBusy && (
+      {(adBusy || profileBusy) && (
         <div className="transition" role="status">
-          Переходим…
+          {profileBusy ? "Синхронизация…" : "Переходим…"}
         </div>
       )}
     </main>
@@ -1587,7 +1574,7 @@ function ModalView({
         aria-label="Диалог игры"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
-          if (e.key === "Escape") close();
+          if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
           if (e.key === "Tab") {
             const els = ref.current!.querySelectorAll<HTMLElement>(
               "button:not(:disabled),a,input",
@@ -1669,4 +1656,9 @@ function HintView({
       )}
     </>
   );
+}
+
+function BoardPreview({game}: {game?: Game}) {
+  const cells = game ? board(game) : Array.from(puzzles[0].givens, Number);
+  return <div className="board-preview" aria-hidden="true">{Array.from(cells).map((digit, i) => <span key={i} className={`${i%9===2 || i%9===5 ? "block-right" : ""} ${Math.floor(i/9)===2 || Math.floor(i/9)===5 ? "block-bottom" : ""}`}>{digit || ""}</span>)}</div>;
 }

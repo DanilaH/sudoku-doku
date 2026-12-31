@@ -1,3 +1,5 @@
+import {activityOf,legacyActivity,activityTotals,type Activity} from './activity';
+import { lastItem, newGameId } from "./compat";
 import {
   bit,
   hint,
@@ -26,6 +28,7 @@ export interface Move {
   changes: CellChange[];
 }
 export interface Game {
+  updatedAt?: number;
   dailyDate?: string;
   inputMode?: "cell" | "digit";
   activeDigit?: number | null;
@@ -74,6 +77,10 @@ export interface AdCaps {
   firstCompleted: boolean;
 }
 export interface State {
+  profile?: {name:string;updatedAt:number};
+  activity?: Activity;
+  legacyActivity?: Record<Difficulty,number>;
+  activeByLevel?: Record<Difficulty, number>;
   version: 2;
   revision: number;
   current: Game | null;
@@ -107,7 +114,7 @@ export const initialState = (): State => ({
 export function newGame(
   p: PuzzleRef,
   replay = false,
-  id: string = crypto.randomUUID(),
+  id: string = newGameId(),
 ): Game {
   const givens = parse(p.givens),
     solution = parse(p.solution);
@@ -244,6 +251,10 @@ export function applyHint(g: Game, steps: Step[], autoNotes = false): Game {
 }
 /** Current game and result live in one snapshot, persisted by a single atomic write. */
 export function withGame(state: State, g: Game, now = Date.now()): State {
+  const activity=activityOf(state), legacy=legacyActivity(state,activity);
+  activity[g.id]={level:g.difficulty,ms:Math.max(activity[g.id]?.ms??0,g.activeMs)};
+  const activeByLevel=activityTotals(activity,legacy);
+  g={...g,updatedAt:now,...(g.completed ? {undo:[],redo:[]} : {})};
   const results = [...state.results];
   if (g.completed && !results.some((r) => r.gameId === g.id))
     results.push({
@@ -260,6 +271,9 @@ export function withGame(state: State, g: Game, now = Date.now()): State {
     ...state,
     revision: state.revision + 1,
     current: g,
+    activeByLevel,
+    activity,
+    legacyActivity:legacy,
     normal: g.dailyDate ? state.normal : g,
     daily: g.dailyDate ? { ...state.daily, [g.dailyDate]: g } : state.daily,
     results,
@@ -279,11 +293,21 @@ export function nextPuzzle<T extends PuzzleRef>(
   );
   return ps.find((p) => p.difficulty === l && !done.has(p.puzzle_id)) ?? null;
 }
+/** Cycle through the bank after the most recently completed repeat. */
+export function repeatPuzzle<T extends PuzzleRef>(ps:T[], s:State, level:Difficulty) {
+  const bank=ps.filter(p=>p.difficulty===level);
+  const last=lastItem(s.results.filter(r=>!r.dailyDate && r.replay && r.difficulty===level));
+  const index=last ? bank.findIndex(p=>p.puzzle_id===last.puzzleId) : -1;
+  return bank[(index+1)%bank.length] ?? null;
+}
 export function validateState(value: unknown): State {
   const raw = value as State;
   if (!raw || ![1, 2].includes(raw.version)) throw Error("Unsupported save");
   const legacy = Number(raw.version) === 1;
-  const s = structuredClone(raw);
+  // Saves use JSON on disk. Detach the snapshot before migration or compaction.
+  const s: State = typeof structuredClone === "function"
+    ? structuredClone(raw)
+    : JSON.parse(JSON.stringify(raw));
   if (legacy) {
     if (
       !s.settings ||
@@ -314,6 +338,7 @@ export function validateState(value: unknown): State {
     !("normal" in s)
   )
     throw Error("Corrupt settings");
+  const levelsForValidation=["EASY","MEDIUM","HARD"] as Difficulty[];
   const okNumber = (n: unknown) =>
     typeof n === "number" && Number.isFinite(n) && n >= 0;
   if (
@@ -333,6 +358,11 @@ export function validateState(value: unknown): State {
     typeof s.ads.firstCompleted !== "boolean"
   )
     throw Error("Unsupported or corrupt save");
+  if (s.activeByLevel !== undefined && (!s.activeByLevel ||
+    (["EASY","MEDIUM","HARD"] as Difficulty[]).some(l=>!okNumber(s.activeByLevel![l])))) throw Error("Corrupt activity totals");
+  if(s.profile && (typeof s.profile.name!=='string'||s.profile.name.length>32||!okNumber(s.profile.updatedAt)))throw Error('Corrupt profile');
+  if(s.legacyActivity && levelsForValidation.some(l=>!okNumber(s.legacyActivity![l])))throw Error('Corrupt activity');
+  if(s.activity && Object.values(s.activity).some(v=>!v||!levelsForValidation.includes(v.level)||!okNumber(v.ms)))throw Error('Corrupt activity');
   const ids = new Set<string>();
   for (const r of s.results) {
     if (
@@ -473,7 +503,9 @@ export function validateState(value: unknown): State {
         }
     }
   }
-  return structuredClone(s);
+  // Completed games cannot undo. Compact old saves only after validating their history.
+  for (const g of [s.current,s.normal,...Object.values(s.daily)]) if(g?.completed){g.undo=[];g.redo=[];}
+  return s;
 }
 
 export function validDate(date: string) {

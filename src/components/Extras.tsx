@@ -5,25 +5,33 @@ export function Calendar({
   daily,
   today,
   start,
+  end,
   open,
   initialMonth,
+  onMonthChange,
   trophies,
 }: {
   daily: Record<string, Game>;
   today: string;
   start: string;
+  end: string;
   open: (date: string) => void;
   initialMonth?: string;
+  onMonthChange?: (month: string) => void;
   trophies: () => void;
 }) {
-  const [month, setMonth] = useState(initialMonth ?? today.slice(0, 7));
+  const limit = today < start ? start : today > end ? end : today;
+  const available = today >= start && today <= end;
+  const [month, setMonth] = useState(initialMonth ?? limit.slice(0, 7));
   const progress = monthProgress(daily, month);
   const [year, m] = month.split("-").map(Number),
     days = new Date(year, m, 0).getDate(),
     offset = (new Date(year, m - 1, 1).getDay() + 6) % 7;
   const shift = (n: number) => {
     const d = new Date(year, m - 1 + n, 1);
-    setMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+    const next = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    setMonth(next);
+    onMonthChange?.(next);
   };
   return (
     <section className="simple calendar-page">
@@ -32,14 +40,15 @@ export function Calendar({
         Одно поле на дату. Обычная партия сохранится. Пропущенные дни можно
         решить позже.
       </p>
-      <button className="primary" onClick={() => open(today)}>
-        {daily[today]?.completed
+      <button className="primary" disabled={!available} onClick={() => open(today)}>
+        {!available ? "Задача на эту дату недоступна" : daily[today]?.completed
           ? "Посмотреть результат за сегодня"
           : daily[today]
             ? "Продолжить сегодняшнюю"
             : "Играть сегодня"}{" "}
         →
       </button>
+      {!available && <p role="status">{today < start ? "Архив начинается с января 2025 года. Проверьте дату устройства." : "Банк ежедневных задач закончился. Архив доступен; для новых дней потребуется обновление игры."}</p>}
       <div className="calendar-heading">
         <button
           aria-label="Предыдущий месяц"
@@ -56,7 +65,7 @@ export function Calendar({
         </h2>
         <button
           aria-label="Следующий месяц"
-          disabled={month >= today.slice(0, 7)}
+          disabled={month >= limit.slice(0, 7)}
           onClick={() => shift(1)}
         >
           →
@@ -64,7 +73,7 @@ export function Calendar({
       </div>
       <button className="month-reward" onClick={trophies}>
         <span>
-          Трофей месяца · {progress.solved}/{progress.total}
+          Медаль месяца · {progress.solved}/{progress.total}
         </span>
         <strong>
           {progress.tier === 3
@@ -86,7 +95,7 @@ export function Calendar({
           return (
             <button
               key={date}
-              disabled={date > today || date < start}
+              disabled={date > today || date < start || date > end}
               aria-label={`${date}${g?.completed ? ", решено" : g ? ", начато" : ""}`}
               aria-current={date === today ? "date" : undefined}
               onClick={() => open(date)}
@@ -100,8 +109,7 @@ export function Calendar({
       <p className="footnote">
         ✓ решено · • начато
         <br />
-        Даты определяются по времени устройства. Прогресс хранится здесь. Банк
-        из 900 полей повторяется через 900 дней.
+        Даты определяются по времени устройства. Прогресс хранится здесь. Новые ежедневные задачи имеют отдельный банк.
       </p>
     </section>
   );
@@ -161,12 +169,16 @@ export function Tutorial({ done }: { done: () => void }) {
   const [step, setStep] = useState(0),
     [selected, setSelected] = useState(false),
     [digit, setDigit] = useState(false),
-    [value, setValue] = useState(false);
+    [value, setValue] = useState(false),
+    [noteMode, setNoteMode] = useState(false),
+    [noteAdded, setNoteAdded] = useState(false);
   const next = () => {
     setStep(step + 1);
     setSelected(false);
     setDigit(false);
     setValue(false);
+    setNoteMode(false);
+    setNoteAdded(false);
   };
   return (
     <section className="simple tutorial">
@@ -196,14 +208,16 @@ export function Tutorial({ done }: { done: () => void }) {
           </button>
         ))}
       </div>
+      {step === 3 && <><button className="text-button" aria-label="Заметки" aria-pressed={noteMode} onClick={() => setNoteMode(!noteMode)}>Заметки · {noteMode ? "Вкл" : "Выкл"}</button><p role="status">{!selected ? "Выберите пустую клетку" : !noteMode ? "Включите заметки" : value ? "Нажмите 3 ещё раз, чтобы убрать заметку" : noteAdded ? "Готово: заметка удалена" : "Нажмите 3, чтобы добавить заметку"}</p></>}
       {step > 0 && step < 4 && (
         <button
           className={`lesson-digit ${digit ? "active" : ""}`}
           aria-pressed={digit}
-          disabled={step !== 2 && !selected}
+          disabled={(step !== 2 && !selected) || (step === 3 && !noteMode)}
           onClick={() => {
             setDigit(!digit);
             if (step !== 2) setValue(!value);
+            if (step === 3) setNoteAdded(true);
           }}
         >
           3

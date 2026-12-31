@@ -14,21 +14,67 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class OfflineGameTest {
+ private android.webkit.WebView webView(MainActivity a){android.webkit.WebView web=findWebView(a.getWindow().getDecorView());assertNotNull("WebView exists",web);return web;}
+ private android.webkit.WebView findWebView(android.view.View view){
+  if(view instanceof android.webkit.WebView)return (android.webkit.WebView)view;
+  if(view instanceof android.view.ViewGroup){android.view.ViewGroup group=(android.view.ViewGroup)view;for(int i=0;i<group.getChildCount();i++){android.webkit.WebView web=findWebView(group.getChildAt(i));if(web!=null)return web;}}
+  return null;
+ }
  private void screenshot(String name)throws Exception{
+  screenshot(name, null);
+ }
+ private void screenshot(String name, ActivityScenario<MainActivity> board)throws Exception{
+  // WebView DOM changes precede the emulator compositor; wait for the displayed frame.
+  InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+  Thread.sleep(2000);
   android.graphics.Bitmap bitmap=InstrumentationRegistry.getInstrumentation().getUiAutomation().takeScreenshot();
-  File path=new File(InstrumentationRegistry.getInstrumentation().getTargetContext().getExternalFilesDir(null),name);
+  Context app = InstrumentationRegistry.getInstrumentation().getTargetContext();
+  // On Android 11 the shell cannot pull another UID's app-specific external files.
+  // Read debug screenshots with run-as. Keep the releaseSmoke artifact layout.
+  boolean debug = (app.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+  File folder = debug ? new File(app.getFilesDir(), "screenshots") : app.getExternalFilesDir(null);
+  assertNotNull(folder);
+  assertTrue(folder.isDirectory() || folder.mkdirs());
+  File path = new File(folder, name);
   try(java.io.FileOutputStream out=new java.io.FileOutputStream(path)){assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out));}
-  bitmap.recycle();
+  try {
+   if (board != null) verifyPaintedDigits(board, bitmap);
+  } finally { bitmap.recycle(); }
+ }
+ // A live DOM alone cannot detect missing tiles on legacy Android renderers.
+ // Sample the inner 70% of each given cell, excluding grid lines and borders.
+ private void verifyPaintedDigits(ActivityScenario<MainActivity> s, android.graphics.Bitmap image)throws Exception {
+  String raw = evaluate(s, "JSON.stringify([innerWidth,Array.from(document.querySelectorAll('.board .cell.given'),c=>{const r=c.getBoundingClientRect();return [r.left,r.top,r.width,r.height]})])");
+  org.json.JSONArray layout = new org.json.JSONArray((String)new org.json.JSONTokener(raw).nextValue());
+  org.json.JSONArray cells = layout.getJSONArray(1);
+  int[] origin = new int[2], width = new int[1];
+  s.onActivity(a -> { webView(a).getLocationOnScreen(origin); width[0] = webView(a).getWidth(); });
+  double scale = width[0] / layout.getDouble(0);
+  assertTrue("No givens on board", cells.length() > 0);
+  for (int i = 0; i < cells.length(); i++) {
+   org.json.JSONArray r = cells.getJSONArray(i);
+   int lightest = 0, darkest = 255;
+   for (int x = 15; x <= 85; x += 2) {
+    for (int y = 15; y <= 85; y += 2) {
+     int px = origin[0] + (int)((r.getDouble(0) + r.getDouble(2) * x / 100) * scale);
+     int py = origin[1] + (int)((r.getDouble(1) + r.getDouble(3) * y / 100) * scale);
+     int light = android.graphics.Color.green(image.getPixel(px, py));
+     lightest = Math.max(lightest, light);
+     darkest = Math.min(darkest, light);
+    }
+   }
+   assertTrue("Blank given #" + i + " of " + cells.length(), lightest - darkest > 65);
+  }
  }
  private String evaluate(ActivityScenario<MainActivity> scenario,String js)throws Exception{
   CountDownLatch latch=new CountDownLatch(1);AtomicReference<String> result=new AtomicReference<>();
-  scenario.onActivity(a->a.getBridge().getWebView().evaluateJavascript(js,v->{result.set(v);latch.countDown();}));
+  scenario.onActivity(a->webView(a).evaluateJavascript(js,v->{result.set(v);latch.countDown();}));
   assertTrue("JS callback",latch.await(5,TimeUnit.SECONDS));return result.get();
  }
  private void tap(ActivityScenario<MainActivity> s,String selector)throws Exception{
   String encoded=evaluate(s,"(()=>{const r=document.querySelector('"+selector+"').getBoundingClientRect();return JSON.stringify([r.x+r.width/2,r.y+r.height/2,innerWidth])})()");
   String json=(String)new org.json.JSONTokener(encoded).nextValue();org.json.JSONArray point=new org.json.JSONArray(json);float[] screen=new float[2];
-  s.onActivity(a->{int[] loc=new int[2];a.getBridge().getWebView().getLocationOnScreen(loc);try{float scale=(float)(a.getBridge().getWebView().getWidth()/point.getDouble(2));screen[0]=loc[0]+(float)point.getDouble(0)*scale;screen[1]=loc[1]+(float)point.getDouble(1)*scale;}catch(Exception e){throw new RuntimeException(e);}});
+  s.onActivity(a->{int[] loc=new int[2];webView(a).getLocationOnScreen(loc);try{float scale=(float)(webView(a).getWidth()/point.getDouble(2));screen[0]=loc[0]+(float)point.getDouble(0)*scale;screen[1]=loc[1]+(float)point.getDouble(1)*scale;}catch(Exception e){throw new RuntimeException(e);}});
   long now=android.os.SystemClock.uptimeMillis();android.app.Instrumentation inst=InstrumentationRegistry.getInstrumentation();
   android.view.MotionEvent down=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,screen[0],screen[1],0),up=android.view.MotionEvent.obtain(now,now+50,android.view.MotionEvent.ACTION_UP,screen[0],screen[1],0);
   inst.sendPointerSync(down);inst.sendPointerSync(up);down.recycle();up.recycle();
@@ -38,16 +84,59 @@ public class OfflineGameTest {
   while(System.nanoTime()<end){if("true".equals(evaluate(s,condition)))return;Thread.sleep(100);}
   fail("Condition timed out: "+condition+"; page="+evaluate(s,"document.body.innerText"));
  }
+ @Test public void systemBackReturnsHomeAndExits()throws Exception{
+  try(ActivityScenario<MainActivity>s=ActivityScenario.launch(MainActivity.class)){
+   waitFor(s,"!!document.querySelector('.new-game')");
+   evaluate(s,"document.querySelector('.calendar-link').click()");
+   waitFor(s,"!!document.querySelector('.calendar')");
+   InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+   waitFor(s,"!!document.querySelector('.new-game')");
+   AtomicReference<MainActivity> activity=new AtomicReference<>();s.onActivity(activity::set);
+   InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+   Thread.sleep(1000);
+   assertTrue("Back from Home finishes the activity",activity.get().isFinishing());
+  }
+ }
  @Test public void offlineFirstLaunchAndNativeSaveRestore()throws Exception{
   Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
   new AtomicFile(new File(context.getFilesDir(),"sudoku-v1.json")).delete();
   int cell;
   try(ActivityScenario<MainActivity>s=ActivityScenario.launch(MainActivity.class)){
    waitFor(s,"!!document.querySelector('.new-game .primary')");
+   s.onActivity(a -> {
+    int[] xy = new int[2];
+    webView(a).getLocationOnScreen(xy);
+    android.view.WindowInsets insets = a.getWindow().getDecorView().getRootWindowInsets();
+    assertNotNull(insets);
+    int top = android.os.Build.VERSION.SDK_INT >= 30
+        ? insets.getInsets(android.view.WindowInsets.Type.systemBars()).top
+        : insets.getSystemWindowInsetTop();
+    assertTrue("WebView below status bar", xy[1] >= top);
+   });
+   assertEquals("true",evaluate(s,"document.documentElement.scrollHeight <= innerHeight"));
+   screenshot("android-home-06.png");
+   evaluate(s,"document.querySelector('.calendar-link').click()");
+   waitFor(s,"!!document.querySelector('.page-daily')");Thread.sleep(250);screenshot("store-calendar.png");
+   evaluate(s,"document.querySelector('.top button').click()");waitFor(s,"!!document.querySelector('.new-game')");
+   evaluate(s,"document.querySelector('.home-medal').click()");
+   waitFor(s,"!!document.querySelector('.trophy-grid')");Thread.sleep(250);screenshot("store-trophies.png");
+   evaluate(s,"document.querySelector('.top button').click()");waitFor(s,"!!document.querySelector('.new-game')");
+   evaluate(s,"Array.from(document.querySelectorAll('.home-links button')).find(b=>b.innerText==='Статистика').click()");
+   waitFor(s,"!!document.querySelector('.stats-metrics')");Thread.sleep(250);screenshot("store-statistics.png");
+   evaluate(s,"document.querySelector('.top button').click()");waitFor(s,"!!document.querySelector('.new-game')");
+   evaluate(s,"document.querySelector('.home-profile').click()");waitFor(s,"!!document.querySelector('.profile-page')");
+   assertEquals("true",evaluate(s,"document.body.innerText.includes('Локальный профиль') && !document.body.innerText.includes('пока недоступно') && !document.body.innerText.includes('Подключить облачное')"));
+   screenshot("store-profile.png");
+   evaluate(s,"document.querySelector('.top button').click()");waitFor(s,"!!document.querySelector('.new-game')");
+
    evaluate(s,"document.querySelector('.new-game .primary').click()");
+   waitFor(s,"!!document.querySelector('.difficulty-list button')");
+   evaluate(s,"document.querySelector('.difficulty-list button').click()");
    waitFor(s,"!!document.querySelector('.board') && !document.querySelector('.cell').disabled");
+   screenshot("android-board.png", s);
    String c=evaluate(s,"Array.from(document.querySelectorAll('.cell')).findIndex(c=>!c.innerText.trim())");cell=Integer.parseInt(c);
-   evaluate(s,"document.querySelector('[data-cell=\""+cell+"\"]').click()");
+   assertEquals("true",evaluate(s,"(()=>{const r=document.querySelector('.board').getBoundingClientRect();return r.width>0 && Math.abs(r.width-r.height)<=1})()"));
+   tap(s,"[data-cell=\""+cell+"\"]");
    waitFor(s,"!!document.querySelector('.cell.selected') && !document.querySelector('[aria-label=\"Ввести 3\"]').disabled");
    assertEquals("true",evaluate(s,"document.querySelector('.numpad').getBoundingClientRect().bottom <= innerHeight"));
    tap(s,"[aria-label=\"Ввести 3\"]");
@@ -75,7 +164,16 @@ public class OfflineGameTest {
    waitFor(s,"!!document.querySelector('.board') && !document.querySelector('.cell').disabled");
    evaluate(s,"Array.from(document.querySelectorAll('.secondary-tools button')).find(b=>b.innerText==='Повтор').click()");
    waitFor(s,"document.querySelector('.cell.selected').innerText==='3' && document.querySelector('.save-status').innerText==='Сохранено'");
-   screenshot("android-restored.png");
+   screenshot("android-restored.png", s);
+  }
+ }
+
+ @Test public void dailyLaunchOffline() throws Exception {
+  try (ActivityScenario<MainActivity> s = ActivityScenario.launch(MainActivity.class)) {
+   waitFor(s, "!!document.querySelector('.daily-panel .primary')");
+   tap(s, ".daily-panel .primary");
+   waitFor(s, "document.querySelectorAll('.board .cell').length === 81 && !!document.querySelector('.cell.entry:not(:disabled)')");
+   screenshot("android-daily.png", s);
   }
  }
 

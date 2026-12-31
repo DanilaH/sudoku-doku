@@ -25,6 +25,10 @@ jobs:
             artifacts/
             reports/
   android:
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 30, 35]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -57,11 +61,12 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: ${{ matrix.api }}
           arch: x86_64
           profile: pixel_2
           disable-animations: true
           script: |
+            adb logcat -c
             adb shell svc wifi disable
             adb shell svc data disable
             gradle -p android :app:assembleDebug :app:assembleDebugAndroidTest -PdisableAds=true
@@ -72,12 +77,14 @@ jobs:
             adb shell am force-stop ru.danilah.sudokudoku.debug
             adb shell am instrument -w -e class ru.danilah.sudokudoku.OfflineGameTest#processDeathRestoresRedoHistory ru.danilah.sudokudoku.debug.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/android-process-death-test.log
             python3 -c 'from pathlib import Path; assert "OK (1 test)" in Path("artifacts/android-process-death-test.log").read_text()'
+            adb logcat -d -s DokuStartup:I > artifacts/startup.log
+            python3 tools/check-startup.py artifacts/startup.log
             adb pull /sdcard/Android/data/ru.danilah.sudokudoku.debug/files artifacts/android-screenshots
       - run: cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/sudoku-offline.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: sudoku-android-debug
+          name: sudoku-android-debug-${{ matrix.api }}
           path: |
             artifacts/*.apk
             artifacts/*.log

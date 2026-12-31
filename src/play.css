@@ -241,8 +241,8 @@ html[data-theme="dark"] .game-page {
   .game-page.monetized { --top-pad:0px; --header:54px; --cue-height:68px; --gap:7px; --key-gap:7px; --tool-height:53px; --key-height:53px; }
 }
 @media (min-height:740px) {
-  .game-page.monetized { --banner:90px; }
-  .ad-slot { display:block; margin:10px auto 0; }
+  .game-page.monetized { --banner:calc(10px + var(--ad-height,80px)); }
+  .ad-slot { display:block; height:var(--ad-height,80px); margin:10px auto 0; }
   .guided .ad-slot { visibility:hidden; }
 }
 @media (min-height:700px) {

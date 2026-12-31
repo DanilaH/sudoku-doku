@@ -251,4 +251,30 @@ public class OfflineGameTest {
    waitFor(s, "document.querySelectorAll('.entered-digit').length === 2 && document.querySelector('.save-status').innerText === 'Сохранено'");
   }
  }
+
+ // Separate pass on a disposable emulator. Allow vertical scroll on large
+ // type, but every primary action must still be reachable and unobstructed.
+ @Test public void systemFontActions() throws Exception {
+  String scale = InstrumentationRegistry.getArguments().getString("scale");
+  assertNotNull(scale);
+  try (ActivityScenario<MainActivity> s = ActivityScenario.launch(MainActivity.class)) {
+   s.onActivity(a -> assertEquals(Float.parseFloat(scale),
+       a.getResources().getConfiguration().fontScale, 0.03f));
+   waitFor(s, "!!document.querySelector('.new-game .primary:not(:disabled)')");
+   checkTargets(s, ".new-game button,.daily-action,.calendar-link,.home-links button", 7);
+   screenshot("font-" + scale + "-home.png");
+   evaluate(s, "document.querySelector('.new-game .primary').click()");
+   waitFor(s, "document.querySelectorAll('.board .cell').length===81 && !!document.querySelector('.entry:not(:disabled)')");
+   checkTargets(s, ".tools button,.numpad button", 13);
+   screenshot("font-" + scale + "-board.png");
+  }
+ }
+ private void checkTargets(ActivityScenario<MainActivity> s,String selector,int count)throws Exception{
+  String script="(()=>{const items=document.querySelectorAll('"+selector+"');if(items.length!=="+count+")return false;" +
+      "for(const button of items){button.scrollIntoView({block:'center'});const r=button.getBoundingClientRect();" +
+      "if(r.width<24||r.height<24||r.left<-.5||r.right>innerWidth+.5||" +
+      "!button.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)))return false;}" +
+      "window.scrollTo(0,0);return true})()";
+  waitFor(s, script);
+ }
 }

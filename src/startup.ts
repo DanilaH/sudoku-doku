@@ -49,26 +49,28 @@ function firstTap(event: Event) {
 }
 
 // Observe the layout after paint, never a hidden or disabled field.
-export function observeScreen(screen: 'home' | 'board', restored: boolean) {
+export function observeScreen(screen: 'home' | 'board', restored: boolean, announce: () => void) {
   const monitor = window.sudokuStartup;
-  if (!monitor || board || (screen === 'home' && ready)) return;
+  if (board || (screen === 'home' && ready)) return;
   let frame: number;
   let tries = 0;
   function inspect() {
     const onBoard = screen === 'board';
     const target = document.querySelector(onBoard
       ? '.board .cell.entry:not(:disabled)' : '.new-game .primary:not(:disabled)');
-    if (document.hidden || !visible(target) || (onBoard && !visible(document.querySelector('.numpad')))) {
+    const content = target?.closest('.screen-content');
+    if (document.hidden || !visible(target) || (content && !visible(content)) || (onBoard && !visible(document.querySelector('.numpad')))) {
       if (++tries < 90) frame = requestAnimationFrame(inspect);
       return;
     }
     if (!ready) {
       ready = true;
-      monitor!.mark('ready', screen + (restored ? '_restored' : '_fresh'));
+      announce();
+      monitor?.mark('ready', screen + (restored ? '_restored' : '_fresh'));
     }
-    if (onBoard && !board) {
+    if (onBoard && !board && monitor) {
       board = true;
-      monitor!.mark('board');
+      monitor.mark('board');
       document.addEventListener('pointerdown', firstTap, true);
     }
   }

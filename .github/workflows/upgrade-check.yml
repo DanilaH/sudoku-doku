@@ -1,8 +1,8 @@
-name: Production APK upgrade preservation
+name: Android preview in-place upgrade
 on:
   push:
-    branches: [feature/playtest-07]
-    paths: ['.github/workflows/upgrade-check.yml']
+    branches: [main, 'feature/sudoku-*']
+    paths: ['android/**', 'src/**', 'bank/**', 'public/**', 'package*.json', 'tools/release/**', '.github/workflows/upgrade-check.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,8 +10,16 @@ permissions:
 jobs:
   upgrade:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # Last verified public preview. Bump all three when advancing the fixture.
+    env:
+      PREVIOUS_REF: a0576018787d994a26bd403b5580e07324bce791
+      PREVIOUS_SHA256: b428701c398810e56a8e129ba6c92a3b7c4114b85dcb89fe67beed04d96343d7
+      PREVIOUS_VERSION: '0.15.4'
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -26,51 +34,52 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.14.3'
-      - name: Build instrumentation for the production package
-        run: |
-          npm ci
-          npm run android:sync
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path('android/app/build.gradle')
-          p.write_text(p.read_text().replace('applicationIdSuffix ".debug"',''))
-          p=Path('android/app/src/androidTest/java/ru/danilah/sudokudoku/OfflineGameTest.java')
-          source='\n'.join(line for line in p.read_text().splitlines() if 'document.body.innerText.includes' not in line and 'import androidx.test.core.app.ActivityScenario;' not in line)
-          source=source.replace('ActivityScenario<MainActivity>','Scenario ' ).replace('ActivityScenario.launch(MainActivity.class)','Scenario.launch()')
-          wrapper='public class OfflineGameTest { private static class Scenario implements AutoCloseable { private MainActivity activity; static Scenario launch(){ Scenario s=new Scenario(); android.app.Instrumentation i=InstrumentationRegistry.getInstrumentation(); android.content.Intent intent=new android.content.Intent(i.getTargetContext(),MainActivity.class); intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK); s.activity=(MainActivity)i.startActivitySync(intent); return s; } void onActivity(java.util.function.Consumer<MainActivity> callback){ InstrumentationRegistry.getInstrumentation().runOnMainSync(()->callback.accept(activity)); } public void close(){ onActivity(a->a.finish()); InstrumentationRegistry.getInstrumentation().waitForIdleSync(); } }'
-          p.write_text(source.replace('public class OfflineGameTest {',wrapper))
-          PY
-          gradle -p android :app:assembleDebugAndroidTest
-      - uses: actions/download-artifact@v4
-        with:
-          name: rustore-release-candidate
-          run-id: 39279448618
-          github-token: ${{ github.token }}
-          path: previous
-      - name: Wait for the verified 0.11 release artifact
+      - name: Get the exact known offline preview from this repository
+        id: fixture
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for attempt in $(seq 1 60); do
-            status=$(gh api repos/DanilaH/sudoku-doku/actions/runs/39307099017 --jq '.status')
-            if [ "$status" = completed ]; then
-              test "$(gh api repos/DanilaH/sudoku-doku/actions/runs/39307099017 --jq '.conclusion')" = success
-              exit $?
+          mkdir -p artifacts/upgrade
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/project.yml/runs?head_sha=$PREVIOUS_REF&status=success" --jq '.workflow_runs[].id')
+          for run in $runs; do
+            if gh run download "$run" --name sudoku-android-debug-29 --dir "$RUNNER_TEMP/baseline-$run"; then
+              cp "$RUNNER_TEMP/baseline-$run/artifacts/sudoku-offline.apk" "$RUNNER_TEMP/previous.apk"
+              if ! echo "$PREVIOUS_SHA256  $RUNNER_TEMP/previous.apk" | sha256sum --check; then
+                mismatch=1
+                continue
+              fi
+              echo 'exact=true' >> "$GITHUB_OUTPUT"
+              echo "archived preview $PREVIOUS_VERSION $PREVIOUS_REF run $run" > artifacts/upgrade/source.txt
+              exit 0
             fi
-            sleep 15
           done
-          exit 1
-      - uses: actions/download-artifact@v4
+          test -z "${mismatch:-}" || { echo 'Archived APK digest changed' >&2; exit 1; }
+          echo "::warning::Archived preview unavailable. Testing a rebuild of the pinned source."
+      - uses: actions/checkout@v4
+        if: steps.fixture.outputs.exact != 'true'
         with:
-          name: rustore-release-candidate
-          run-id: 39307099017
-          github-token: ${{ github.token }}
-          path: current
-      - name: Sign test copies with the same test certificate
+          ref: ${{ env.PREVIOUS_REF }}
+          path: baseline
+          persist-credentials: false
+      - name: Rebuild the pinned preview when CI artifacts have expired
+        if: steps.fixture.outputs.exact != 'true'
+        working-directory: baseline
         run: |
-          mkdir -p upgrade-results
-          java -jar current/artifacts/release/apksigner.jar sign --ks android/signing/preview.jks --ks-pass pass:android --out previous.apk previous/artifacts/release/app-release-unsigned.apk
-          java -jar current/artifacts/release/apksigner.jar sign --ks android/signing/preview.jks --ks-pass pass:android --out current.apk current/artifacts/release/app-release-unsigned.apk
+          test "$(git rev-parse HEAD)" = "$PREVIOUS_REF"
+          npm ci
+          npm run android:sync
+          gradle -p android :app:assembleDebug -PdisableAds=true
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/previous.apk"
+          echo "source rebuild $PREVIOUS_VERSION $PREVIOUS_REF" > ../artifacts/upgrade/source.txt
+      - name: Build the actual checkout and check its package
+        run: |
+          npm ci
+          npm run android:sync
+          gradle -p android :app:assembleDebug :app:assembleDebugAndroidTest -PdisableAds=true
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          python3 tools/release/check_apk.py "$apk" --dist dist --gradle android/app/build.gradle > artifacts/upgrade/package.json
+          echo "OLD_SHA=$(sha256sum "$RUNNER_TEMP/previous.apk" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          echo "NEW_SHA=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -82,20 +91,9 @@ jobs:
           arch: x86_64
           profile: pixel_2
           disable-animations: true
-          script: |
-            adb shell svc wifi disable
-            adb shell svc data disable
-            adb install previous.apk
-            adb install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell am instrument -w -e class ru.danilah.sudokudoku.OfflineGameTest#offlineFirstLaunchAndNativeSaveRestore ru.danilah.sudokudoku.test/androidx.test.runner.AndroidJUnitRunner | tee upgrade-results/before.log
-            python3 -c 'from pathlib import Path; assert "OK (1 test)" in Path("upgrade-results/before.log").read_text()'
-            adb shell am force-stop ru.danilah.sudokudoku
-            adb install -r current.apk
-            adb shell am instrument -w -e class ru.danilah.sudokudoku.OfflineGameTest#processDeathRestoresRedoHistory ru.danilah.sudokudoku.test/androidx.test.runner.AndroidJUnitRunner | tee upgrade-results/after.log
-            python3 -c 'from pathlib import Path; assert "OK (1 test)" in Path("upgrade-results/after.log").read_text()'
-            adb exec-out screencap -p > upgrade-results/after.png
+          script: bash tools/release/upgrade.sh "$RUNNER_TEMP/previous.apk" "$OLD_SHA" android/app/build/outputs/apk/debug/app-debug.apk "$NEW_SHA" android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: production-upgrade-check
-          path: upgrade-results/
+          name: android-upgrade-evidence
+          path: artifacts/upgrade/

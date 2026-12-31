@@ -1,3 +1,4 @@
+import {readableOutbox, validAttempt, type Milestone, type Attempt} from "./milestones";
 import {validHelp, type HelpHistory} from "./help";
 import {activityOf,legacyActivity,activityTotals,type Activity} from './activity';
 import { lastItem, newGameId } from "./compat";
@@ -31,6 +32,7 @@ export interface Move {
   changes: CellChange[];
 }
 export interface Game {
+  attempt?: Attempt;
   practiceStage?: number;
   help?: HelpHistory;
   updatedAt?: number;
@@ -83,6 +85,7 @@ export interface AdCaps {
   firstCompleted: boolean;
 }
 export interface State {
+  outbox?: Milestone[];
   profile?: {name:string;updatedAt:number};
   activity?: Activity;
   legacyActivity?: Record<Difficulty,number>;
@@ -535,10 +538,12 @@ export function validateState(value: unknown): State {
         }
     }
   }
+  if (s.outbox !== undefined) s.outbox = readableOutbox(s.outbox);
   // Older saves could keep a completed digit armed. Normalise all copies only
   // after checking the consistency of the slots and their history.
   for (const g of [s.current, s.normal, ...Object.values(s.daily)]) {
     if (!g) continue;
+    if (g.attempt && !validAttempt(g.attempt)) delete g.attempt;
     if (g.activeDigit && digitComplete(g, g.activeDigit)) g.activeDigit = null;
     if (g.completed) { g.undo = []; g.redo = []; }
   }

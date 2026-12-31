@@ -22,12 +22,13 @@ final class DokuAnalytics {
         }
     }
 
-    static void report(String name, String params) {
-        if (!enabled) return;
+    static boolean report(String name, String params) {
+        if (!enabled) return BuildConfig.APPMETRICA_KEY.isEmpty();
         try {
             AppMetrica.reportEvent(name, params);
+            return true;
         } catch (RuntimeException | LinkageError ignored) {
-            // Also isolate failures reporting existing gameplay and ad events.
+            return false;
         }
     }
 }

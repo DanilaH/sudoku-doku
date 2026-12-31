@@ -67,12 +67,7 @@ final class DokuStartup extends WebViewListener {
       if (pkg != null && pkg.versionName != null && pkg.versionName.matches("[0-9.]{1,40}"))
         version = pkg.versionName;
     } catch (RuntimeException | LinkageError ignored) { /* Provider may be missing. */ }
-    try {
-      String name = Build.VERSION.SDK_INT >= 30
-        ? context.getPackageManager().getInstallSourceInfo(context.getPackageName()).getInstallingPackageName()
-        : context.getPackageManager().getInstallerPackageName(context.getPackageName());
-      if ("ru.vk.store".equals(name)) installer = "rustore";
-    } catch (Exception | LinkageError ignored) { /* No attribution. */ }
+    installer = InstallSource.read(context);
     report("boot_start", null);
   }
 

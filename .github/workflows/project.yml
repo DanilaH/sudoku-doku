@@ -15,13 +15,18 @@ jobs:
       - run: npm test && npm run verify:bank && npm run build && npm run build:yandex
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test --workers=1 && npx playwright test -c playwright.yandex.config.ts --workers=1
-      - run: cd dist-yandex && zip -r ../sudoku-yandex.zip .
+      - name: Smoke-test production bundles and verify the Yandex upload
+        run: |
+          set -o pipefail
+          node tools/release/check-web.mjs
+          python3 tools/release/package-yandex.py dist-yandex sudoku-yandex.zip | tee yandex-archive.json
       - uses: actions/upload-artifact@v4
         with:
           name: web-yandex-screenshots
           path: |
             dist/
             sudoku-yandex.zip
+            yandex-archive.json
             artifacts/
             reports/
   android:
@@ -48,10 +53,6 @@ jobs:
           gradle-version: '8.14.3'
       - run: npm ci && npm run android:sync
       - name: Build and check Android
-        env:
-          # Gradle reads this as appMetricaKey; never pass the value on the command line.
-          # Debug overrides APPMETRICA_KEY with an empty string to keep tests out of production analytics.
-          ORG_GRADLE_PROJECT_appMetricaKey: ${{ secrets.APPMETRICA_KEY }}
         run: gradle -p android :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
       - run: mkdir -p artifacts && cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/sudoku-demo.apk
       - name: Enable KVM
@@ -81,15 +82,22 @@ jobs:
             grep -q 'OK (1 test)' artifacts/android-daily-test.log
             adb logcat -d -s DokuStartup:I > artifacts/startup.log
             python3 tools/check-startup.py artifacts/startup.log
+            adb logcat -d -v raw -s DokuMilestones:I > artifacts/milestones.log
+            grep -qx 'game_started' artifacts/milestones.log
+            grep -qx 'attempt_first_move' artifacts/milestones.log
             adb logcat -c
             adb shell am instrument -w -e class ru.danilah.sudokudoku.OfflineGameTest#guidedPracticeOffline ru.danilah.sudokudoku.debug.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/android-guidance-test.log
             grep -q 'OK (1 test)' artifacts/android-guidance-test.log
             adb logcat -d -v raw -s DokuGuidance:I > artifacts/guidance.log
             python3 -c 'from pathlib import Path; assert [l for l in Path("artifacts/guidance.log").read_text().splitlines() if l.startswith("hint_")] == "hint_requested hint_explained hint_manual_target hint_manual_next hint_requested hint_answer_shown hint_applied".split()'
+            if [ "${{ matrix.api }}" = "35" ]; then bash tools/release/font-matrix.sh; fi
             mkdir -p artifacts/android-screenshots
             adb exec-out run-as ru.danilah.sudokudoku.debug tar -C files/screenshots -cf - . | tar -xf - -C artifacts/android-screenshots
             test -s artifacts/android-screenshots/android-restored.png
-      - run: cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/sudoku-offline.apk
+      - name: Verify package, WebView assets, version and signer
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/sudoku-offline.apk
+          python3 tools/release/check_apk.py artifacts/sudoku-offline.apk --dist dist --gradle android/app/build.gradle > artifacts/offline-apk.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -97,6 +105,7 @@ jobs:
           path: |
             artifacts/*.apk
             artifacts/*.log
+            artifacts/offline-apk.json
             artifacts/android-screenshots/
             android/app/build/reports/androidTests/
             android/app/build/reports/lint-results-debug.html

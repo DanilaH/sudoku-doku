@@ -1,5 +1,5 @@
 import {initYandex,yandex,yandexAccount} from './yandex';
-import {defaultStorage,yandexStorage,type Storage} from './storage';
+import {defaultStorage,type Storage} from './storage';
 import {guestAccount,type AccountAdapter} from './accounts';
 import {prepareAd,showAd} from './index';
 import {isAndroid,Native} from './native';
@@ -14,6 +14,6 @@ export interface PlatformAdapter {
 }
 const local:PlatformAdapter={ads:{prepare:prepareAd,show:showAd,banner:async o=>{if(isAndroid())return Native.banner(o)},listenReady:async fn=>isAndroid()?Native.addListener('adsReady',fn):{remove:async()=>{}}},adsAvailable:isAndroid(),id:'local',accounts:guestAccount,init:async()=>{},storage:defaultStorage,ready:()=>{},gameplay:()=>{},listen:()=>()=>{}};
 export const platform:PlatformAdapter=import.meta.env.MODE==='yandex'?{
- ...local,ads:{...local.ads,banner:o=>yandex.banner(o.visible)},adsAvailable:true,id:'yandex',accounts:yandexAccount,init:initYandex,storage:()=>yandexStorage,
+ ...local,ads:{...local.ads,banner:o=>yandex.banner(o.visible)},adsAvailable:true,id:'yandex',accounts:yandexAccount,init:initYandex,storage:yandex.storage,
  ready:yandex.ready,gameplay:yandex.gameplay,listen:yandex.listen,
 }:import.meta.env.MODE==='rustore'?{...local,id:'rustore',accounts:rustoreAccount}:local;

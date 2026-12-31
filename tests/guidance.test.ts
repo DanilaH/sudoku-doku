@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { puzzles } from "../src/core/bank";
-import { dailyBank } from "../src/core/daily";
+import { allDailyPuzzles } from "../src/core/daily";
 import { LogicalSession, peers, units, type Difficulty } from "../src/core/engine";
 import { board, input, newGame } from "../src/core/game";
 import { guidance } from "../src/core/guidance";
@@ -119,7 +119,7 @@ describe("Guide the player on the current board", () => {
   });
 
   it("can follow every recommendation to completion across regular and daily games", () => {
-    for (const p of [...puzzles.slice(0, 6), ...dailyBank.slice(0, 6)]) {
+    for (const p of [...puzzles.slice(0, 6), ...allDailyPuzzles().slice(0, 6)]) {
       let g = newGame(p, false, "test");
       while (!g.completed) {
         const guide = guidance(g)!;

@@ -1,12 +1,12 @@
 import {it,expect} from 'vitest';
 import {initialState,newGame,withGame,validateState} from '../src/core/game';
 import {puzzles} from '../src/core/bank';
-import {dailyBank,dailyPuzzle,openDaily,nextDaily,DAILY_END} from '../src/core/daily';
+import {allDailyPuzzles,dailyPuzzle,openDaily,nextDaily,DAILY_END} from '../src/core/daily';
 import {bankProgress,statistics} from '../src/core/progress';
 it('daily bank is separate and dates never wrap; existing saves win',()=>{
- const ordinary=new Set(puzzles.map(p=>p.givens));expect(dailyBank.length).toBe(5400);
- expect(new Set(dailyBank.map(p=>p.givens)).size).toBe(5400);
- expect(dailyBank.some(p=>ordinary.has(p.givens))).toBe(false);
+ const ordinary=new Set(puzzles.map(p=>p.givens));expect(allDailyPuzzles().length).toBe(5400);
+ expect(new Set(allDailyPuzzles().map(p=>p.givens)).size).toBe(5400);
+ expect(allDailyPuzzles().some(p=>ordinary.has(p.givens))).toBe(false);
  expect(dailyPuzzle('2028-06-20')).not.toEqual(dailyPuzzle('2026-01-02'));
  expect(()=>dailyPuzzle('2099-01-01')).toThrow();expect(dailyPuzzle(DAILY_END)).toBeDefined();
  let s=initialState();const old={...newGame(puzzles[0]),dailyDate:'2028-06-20'};s=withGame(s,old);expect(openDaily(validateState(s),'2028-06-20','2028-06-20')).toMatchObject(old);

@@ -2,6 +2,14 @@ let generation = 0;
 let context: AudioContext | undefined;
 const active = new Set<OscillatorNode>();
 let last = -Infinity;
+let resuming: Promise<void> | undefined;
+let latestCue = 0;
+
+function activate(ctx:AudioContext) {
+  if (ctx.state === "running") return Promise.resolve();
+  if (!resuming) resuming = ctx.resume().finally(() => { resuming = undefined; });
+  return resuming;
+}
 export function stopSound() {
   generation++;
   for (const o of active) {
@@ -22,11 +30,12 @@ export function playSound(kind: Sound) {
   try {
     context ??= new AudioContext();
     const ctx = context,
-      token = generation;
-    void ctx
-      .resume()
+      token = generation, cue = ++latestCue;
+    void activate(ctx)
       .then(() => {
-        if (document.hidden || token !== generation || active.size > 24) return;
+        if (document.hidden || token !== generation || cue !== latestCue || active.size > 24) return;
+        // Never replay a backlog once an audio gesture or device wakes up.
+        if (performance.now() - now > (kind === "win" ? 350 : 150)) return;
         // One response per gesture. A duplicate gets a muted tap, a closed
         // group a brief rising pair. No answer is disclosed by sound alone.
         const notes = {

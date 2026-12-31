@@ -1,0 +1,11 @@
+// Only for assembling a local instrumentation APK targeting the store package.
+// Both *copies* of the verified store APKs use the public test certificate.
+gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        project.pluginManager.withPlugin('com.android.application') {
+            project.androidComponents.finalizeDsl { dsl ->
+                dsl.buildTypes.debug.applicationIdSuffix = null
+            }
+        }
+    }
+}

@@ -1,9 +1,7 @@
 name: RuStore optimized release
-run-name: RuStore 0.15 aligned launcher icon
+run-name: RuStore unsigned candidate · ${{ github.ref_name }}
+# Manual only. No publication or private production signing in Actions.
 on:
-  push:
-    branches: [feature/playtest-07]
-    paths: ['android/**', 'src/**', 'public/**', 'package*.json', '.github/workflows/release.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,6 +36,7 @@ jobs:
           mkdir -p artifacts/release
           cp android/app/build/outputs/apk/release/app-release-unsigned.apk artifacts/release/
           cp "$ANDROID_HOME/build-tools/36.0.0/lib/apksigner.jar" artifacts/release/
+          (cd artifacts/release && sha256sum app-release-unsigned.apk apksigner.jar > unsigned.sha256)
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -53,6 +52,7 @@ jobs:
             adb shell svc wifi disable
             adb shell svc data disable
             java -jar artifacts/release/apksigner.jar sign --ks android/signing/preview.jks --ks-pass pass:android --key-pass pass:android --out artifacts/production-check.apk artifacts/release/app-release-unsigned.apk
+            python3 tools/release/check_apk.py artifacts/production-check.apk --dist dist --gradle android/app/build.gradle > artifacts/release/preview-signed-evidence.json
             adb install artifacts/production-check.apk
             adb logcat -c
             adb shell am start -W -n ru.danilah.sudokudoku/.MainActivity

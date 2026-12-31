@@ -3,7 +3,43 @@ import {Native,isAndroid} from './native';
 import {yandex} from './yandex';
 export async function event(name:string,params:Record<string,unknown>={}){if(isAndroid())try{await Native.event({name,params:JSON.stringify(params)})}catch{/* Product functionality must not depend on diagnostics. */}}
 export async function prepareAd(){if(isAndroid())try{await Native.prepareAd()}catch{}}
-export async function showAd(onImpression:()=>void){let recorded=false;const record=()=>{if(recorded)return;recorded=true;onImpression()};if(isAndroid()){const listener=await Native.addListener('adImpression',record);try{return(await Native.showAd()).shown}catch{return false}finally{await listener.remove()}}return yandex.showAd(record)}
+let adSequence = 0;
+export async function showAd(onImpression: () => void) {
+  const requestId = String(++adSequence);
+  let recorded = false, closed = false;
+  const record = (data?: {requestId?: string}) => {
+    if (recorded || closed || (data?.requestId && data.requestId !== requestId)) return;
+    recorded = true;
+    onImpression();
+  };
+  if (!isAndroid()) return yandex.showAd(record);
+
+  // A listener may resolve late, be unavailable or never settle. Native also
+  // returns the confirmed impression so navigation doesn't depend on it.
+  let listener;
+  try {
+    listener = Native.addListener('adImpression', record).catch(() => null);
+    const result = await Native.showAd({ requestId });
+    if (result.impression) record();
+    return result.shown;
+  } catch {
+    return false;
+  } finally {
+    closed = true;
+    void listener?.then(handle => handle?.remove()).catch(() => {});
+  }
+}
 export async function keepAwake(enabled:boolean){if(isAndroid()){await Native.keepAwake({enabled});return}const nav=navigator as Navigator&{wakeLock?:{request(type:string):Promise<{release():Promise<void>}>}};if(enabled&&nav.wakeLock){try{wake=await nav.wakeLock.request('screen')}catch{}}else{await wake?.release();wake=null}}
 let wake:{release():Promise<void>}|null=null;
-export function nativeLifecycle(active:(v:boolean)=>void,back:()=>void){if(!isAndroid())return()=>{};let disposed=false;const p1=App.addListener('appStateChange',({isActive})=>active(isActive)),p2=App.addListener('backButton',back);Promise.all([p1,p2]).then(ls=>{if(disposed)ls.forEach(l=>l.remove())});return()=>{disposed=true;Promise.all([p1,p2]).then(ls=>ls.forEach(l=>l.remove()))}}
+export function nativeLifecycle(active: (v: boolean) => void, back: () => void) {
+  if (!isAndroid()) return () => {};
+  let disposed = false;
+  const listeners = [
+    App.addListener('appStateChange', ({ isActive }) => { if (!disposed) active(isActive); }),
+    App.addListener('backButton', () => { if (!disposed) back(); }),
+  ].map(p => p.catch(() => null));
+  return () => {
+    disposed = true;
+    for (const listener of listeners) void listener.then(l => l?.remove()).catch(() => {});
+  };
+}

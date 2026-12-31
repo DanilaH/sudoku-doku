@@ -1,6 +1,6 @@
 import {initialState,validateState,type State,type Game} from './game';
 import {puzzles} from './bank';
-import dailyRaw from '../../bank/daily-v2.jsonl?raw';
+import {allDailyPuzzles} from './daily';
 import {newGame} from './game';
 import {levels,type Difficulty} from './engine';
 import {activityOf,legacyActivity,activityTotals} from './activity';
@@ -31,18 +31,31 @@ export function mergeProfiles(local:State,remote:State):State {
  return validateState({...a,profile:a.profile?.updatedAt&&a.profile.updatedAt>=(b.profile?.updatedAt??0)?a.profile:b.profile??a.profile,
   revision:Math.max(a.revision,b.revision)+1,normal,current,daily,results:[...results.values()],activity,legacyActivity:legacy,activeByLevel:activityTotals(activity,legacy)});
 }
-const dailyCatalog=dailyRaw.trim().split('\n').map(l=>JSON.parse(l));
-const catalog=new Map([...puzzles,...dailyCatalog].map(p=>[p.puzzle_id,p]));
-const shortIds=new Map<string,string>(),longIds=new Map<string,string>();
-for(const [prefix,bank] of [['o',puzzles.slice(0,900)],['n',puzzles.slice(900)],['d',dailyCatalog]] as const)bank.forEach((p,i)=>{const code=prefix+i;shortIds.set(p.puzzle_id,code);longIds.set(code,p.puzzle_id)});
+// Build cloud-only lookup tables on first use. Preserve the historical
+// row order because old gz1 saves store short IDs by catalogue offset.
+function buildCatalog() {
+ const catalog = new Map<string, (typeof puzzles)[number]>();
+ const shortIds=new Map<string,string>(),longIds=new Map<string,string>();
+ for(const [prefix,bank] of [['o',puzzles.slice(0,900)],['n',puzzles.slice(900)],['d',allDailyPuzzles()]] as const){
+  bank.forEach((p,i)=>{
+   const code=prefix+i;
+   shortIds.set(p.puzzle_id,code);
+   longIds.set(code,p.puzzle_id);
+   catalog.set(p.puzzle_id,p);
+  });
+ }
+ return {catalog,shortIds,longIds};
+}
+let lookup: ReturnType<typeof buildCatalog> | undefined;
 /** Compact completed sessions into result references; retain full unfinished undo/redo. */
 export async function encodeProfile(state:State){
+ const {catalog,shortIds}=lookup ??= buildCatalog();
  const s=validateState(state), activity=activityOf(s);
  for(const r of s.results)if(activity[r.gameId]?.ms===r.activeMs)delete activity[r.gameId];
  for(const g of [s.normal,...Object.values(s.daily)])if(g&&activity[g.id]?.ms===g.activeMs)delete activity[g.id];
  const resultIndex=new Map(s.results.map((r,i)=>[r.gameId,i]));
  const pack=(g:Game|null)=>g?.completed&&!g.practiceStage&&catalog.get(g.puzzleId)?.givens===g.givens.join("")?{done:resultIndex.get(g.id)}:g;
- const payload={codec:1,state:{...s,current:undefined,normal:undefined,daily:undefined,results:undefined,activity},
+ const payload={codec:1,state:{...s,outbox:undefined,current:undefined,normal:undefined,daily:undefined,results:undefined,activity},
   results:s.results.map(r=>[r.dailyDate&&r.gameId===`daily-v2-${r.dailyDate}`?null:r.gameId,shortIds.get(r.puzzleId)??r.puzzleId,r.difficulty,r.activeMs,r.hints,r.completedAt,r.replay?1:0,r.dailyDate?Math.floor(Date.parse(r.dailyDate)/86400000):null]),
   normal:pack(s.normal),daily:Object.entries(s.daily).map(([date,g])=>[Math.floor(Date.parse(date)/86400000),pack(g)]),current:s.current?(s.current.dailyDate??'normal'):null};
  const rows=payload.results;
@@ -57,6 +70,7 @@ export async function decodeProfile(raw:string):Promise<State>{
  const bytes=Uint8Array.from(atob(raw.slice(4)),c=>c.charCodeAt(0));
  const text=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
  const p=JSON.parse(text);if(p.codec!==1)throw Error('Неизвестный формат профиля');
+ const {catalog,longIds}=lookup ??= buildCatalog();
  const resultRows=p.results[0].map((_:unknown,i:number)=>p.results.map((column:unknown[])=>column[i]));
  const results:State['results']=resultRows.map((r:any[])=>{const date=r[7]===null?undefined:new Date(r[7]*86400000).toISOString().slice(0,10);return {gameId:r[0]??`daily-v2-${date}`,puzzleId:longIds.get(r[1])??r[1],difficulty:r[2],activeMs:r[3],hints:r[4],completedAt:r[5],replay:Boolean(r[6]),...(date?{dailyDate:date}:{})}});
  const unpack=(g:any):Game|null=>{
@@ -67,6 +81,6 @@ export async function decodeProfile(raw:string):Promise<State>{
   return {...base,completed:true,entries:base.givens.map((d,i)=>d?0:base.solution[i]),activeMs:r.activeMs,hints:r.hints,updatedAt:r.completedAt,...(r.dailyDate?{dailyDate:r.dailyDate}:{})};
  };
  const normal=unpack(p.normal),daily=Object.fromEntries(p.daily.map(([date,g]:[number,any])=>[new Date(date*86400000).toISOString().slice(0,10),unpack(g)]));
- const s=validateState({...p.state,normal,daily,results,current:p.current==='normal'?normal:p.current?daily[p.current]:null});
+ const s=validateState({...p.state,outbox:undefined,normal,daily,results,current:p.current==='normal'?normal:p.current?daily[p.current]:null});
  s.activity=activityOf(s);return s;
 }

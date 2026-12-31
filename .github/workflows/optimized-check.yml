@@ -1,8 +1,8 @@
 name: Optimized Android offline checks
 on:
   push:
-    branches: [feature/playtest-07]
-    paths: ['android/**', 'src/**', 'public/**', 'package*.json', '.github/workflows/optimized-check.yml']
+    branches: [main, 'feature/sudoku-*']
+    paths: ['android/**', 'src/**', 'bank/**', 'tools/release/**', 'public/**', 'package*.json', '.github/workflows/optimized-check.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -43,6 +43,7 @@ jobs:
             adb shell svc data disable
             gradle -p android :app:assembleReleaseSmoke :app:assembleReleaseSmokeAndroidTest -PreleaseSmoke=true
             cp android/app/build/outputs/apk/releaseSmoke/app-releaseSmoke.apk artifacts/release/sudoku-optimized-preview.apk
+            python3 tools/release/check_apk.py artifacts/release/sudoku-optimized-preview.apk --dist dist --gradle android/app/build.gradle > artifacts/release/optimized-apk.json
             adb install android/app/build/outputs/apk/releaseSmoke/app-releaseSmoke.apk
             adb install android/app/build/outputs/apk/androidTest/releaseSmoke/app-releaseSmoke-androidTest.apk
             adb shell am instrument -w -e class ru.danilah.sudokudoku.OfflineGameTest#offlineFirstLaunchAndNativeSaveRestore ru.danilah.sudokudoku.releasecheck.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/release/offline.log
@@ -51,6 +52,8 @@ jobs:
             adb shell am force-stop ru.danilah.sudokudoku.releasecheck
             adb shell am instrument -w -e class ru.danilah.sudokudoku.OfflineGameTest#processDeathRestoresRedoHistory ru.danilah.sudokudoku.releasecheck.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/release/restore.log
             python3 -c 'from pathlib import Path; assert "OK (1 test)" in Path("artifacts/release/restore.log").read_text()'
+            adb shell am instrument -w -e class ru.danilah.sudokudoku.OfflineGameTest#systemBackReturnsHomeAndExits ru.danilah.sudokudoku.releasecheck.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/release/back.log
+            grep -Fq 'OK (1 test)' artifacts/release/back.log
             adb pull /sdcard/Android/data/ru.danilah.sudokudoku.releasecheck/files artifacts/release/screenshots
 
       - uses: actions/upload-artifact@v4

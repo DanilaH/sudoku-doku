@@ -3,7 +3,7 @@ import { bootError, bootPhase, observeScreen, requestBoard, savedInput } from ".
 import {version as appVersion} from '../package.json';
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
-import { puzzles, checkPuzzle } from "./core/bank";
+import { puzzles } from "./core/bank";
 import {
   levels,
   units,
@@ -27,7 +27,7 @@ import {
   type Game,
   type State,
 } from "./core/game";
-import { ActiveClock, formatTime } from "./core/time";
+import { ActiveClock } from "./core/time";
 import { adEligibility, impression } from "./core/ads";
 import { SaveQueue } from "./platform/storage";
 import {
@@ -51,7 +51,11 @@ import {Profile} from './components/Profile';
 import { guidance, type Guide } from "./core/guidance";
 import { applyGuide, eraseMistake } from "./core/applyGuide";
 import { followUp, manualEntry, readFrame, resumeFrame } from "./core/help";
-import { gameInfo, guideEvent } from "./guideEvents";
+import { GameTimer } from "./components/GameTimer";
+import { useBanner } from "./components/useBanner";
+import { Foreground, type Blocker } from "./platform/foreground";
+import { catalogue, gameInfo, MilestoneDelivery, stage, trackAttempt, trackMove, type Origin } from "./core/milestones";
+import { guideEvent } from "./guideEvents";
 import { GuidePanel, guideCell, type OpenGuide } from "./components/GuidePanel";
 import { Home, HomeIcon } from "./components/Home";
 import "./style.css";
@@ -152,10 +156,15 @@ export default function Doku() {
   const [page, setPage] = useState<Page>("home"),
     [modal, setModal] = useState<Modal>(null),
     [paused, setPaused] = useState(false),
-    [external, setExternal] = useState(!document.hasFocus()),
-    [platformPause, setPlatformPause] = useState(false),
-    [adBusy, setAdBusy] = useState(false),
-    [clockMs, setClockMs] = useState(0);
+    [external, setExternal] = useState(document.hidden || !document.hasFocus()),
+    [adBusy, setAdBusy] = useState(false);
+  const [foreground] = useState(() => new Foreground());
+  const [delivery] = useState(() => new MilestoneDelivery(({ name, event_id, params }) =>
+    Native.event({name, params:JSON.stringify({...params,event_id})})));
+  const lastSubmitted = useRef<State | null>(null);
+  const homeSince = useRef<number | null>(null);
+  const wasRunning = useRef(false);
+  const openVisit = useRef<string | null>(null);
   const pageRef=useRef(page);pageRef.current=page;
   const clock = useRef(new ActiveClock()),
     clockGame = useRef<string | null>(null),
@@ -201,7 +210,6 @@ export default function Doku() {
     !completed &&
     !paused &&
     !external &&
-    !platformPause &&
     !modal &&
     !adBusy &&
     !failure && !profileBusy;
@@ -210,17 +218,47 @@ export default function Doku() {
   const restored = useRef(false);
   useEffect(() => {
     if (!loaded || bootFailure || modal || failure) return;
-    if (page === "home") return observeScreen("home", restored.current);
-    if (running) return observeScreen("board", restored.current);
+    if (page === "home") return observeScreen("home", restored.current, platform.ready);
+    if (running) return observeScreen("board", restored.current, platform.ready);
   }, [loaded, bootFailure, page, modal, running, failure, external]);
 
-  function persist(next: State) {
+  useEffect(() => {
+    if (!loaded || page !== "home" || failure) { homeSince.current=null; return; }
+    if (external || homeSince.current !== null) return;
+    homeSince.current=performance.now();
+    void event("menu_shown", {variant:!state.normal ? "first" : state.normal.completed ? "won" : "resume"});
+  }, [loaded, page, external, failure, state.normal?.id]);
+
+  useEffect(() => {
+    if (page === "play") openVisit.current = game?.attempt?.id ?? null;
+    if (page !== "home" || !openVisit.current) return;
+    const visit = openVisit.current;
+    openVisit.current=null;
+    const current = sref.current.current;
+    if (current?.attempt?.id === visit && !current.attempt.moved && !current.completed) {
+      void queue.current!.flush().then(() => event("attempt_exit_empty",gameInfo(current))).catch(() => {});
+    }
+  }, [page,game?.attempt?.id]);
+
+  function menuAction(action:string) {
+    if (pageRef.current === "home") void event("menu_action", {
+      action, since_menu_ms:homeSince.current===null ? 0 : Math.round(performance.now()-homeSince.current),
+    });
+  }
+
+  function persist(candidate: State) {
+    const next = delivery.prepare(candidate);
+    lastSubmitted.current = next;
     sref.current = next;
     setState(next);
     pending.current++;
     setSaving(true);
-    const p = queue.current!.saveLocal(next);
-    p.catch((e) => {
+    const writer = queue.current!;
+    const p = writer.saveLocal(next).then(() => {
+      if (writer === queue.current && isAndroid()) delivery.committed(next);
+    });
+    p.catch(() => {
+      if (writer !== queue.current || lastSubmitted.current !== next) return;
       setFailure(
         "Не удалось сохранить партию. Последнее подтверждённое сохранение осталось на устройстве.",
       );
@@ -252,6 +290,7 @@ export default function Doku() {
         // Commit locally before upload: a network failure must not erase a successful merge.
       }
       queue.current=new SaveQueue(profileStore.current);await queue.current.load();
+      lastSubmitted.current=null;
       sref.current=next;setState(next);setAccountId(profileStore.current.accountId);
       if(background)setProfileBusy(false);
       if(action!=='disconnect'){
@@ -304,11 +343,12 @@ export default function Doku() {
     showGuide(guide, resumeFrame(game, guide), true);
   }
   function gameAction(fn: (g: Game) => Game, onSaved?: (saved: Game) => void) {
-    if (failure || adBusy) return;
+    if (failure || adBusy || foreground.blocked) return;
     const prev = sref.current.current;
     if (!prev) return;
     const timed = { ...prev, activeMs: clock.current.value(performance.now()) };
-    const { game: next, eventName } = followUp(prev, fn(timed));
+    const { game: updatedGame, eventName } = followUp(prev, fn(timed));
+    const next = trackMove(prev, updatedGame);
     if (next === timed && timed.activeMs === prev.activeMs) return;
     const before = prev.completed;
     // A note, including its undo, leaves the proof on the board valid.
@@ -322,7 +362,7 @@ export default function Doku() {
       setChecked(false);
     }
     setSuccess(move);
-    if (state.settings.sound && !external && !platformPause && !adBusy) {
+    if (state.settings.sound && !external && !adBusy) {
       if (next.completed && !before) playSound("win");
       else if (move) playSound("group");
       else if (changed) playSound(warning ? "conflict" : next.entries[cell] ? "input" : "erase");
@@ -343,19 +383,17 @@ export default function Doku() {
       const updated = {...current, current:next,
         normal:next.dailyDate ? current.normal : next,
         daily:next.dailyDate ? {...current.daily,[next.dailyDate]:next} : current.daily};
-      sref.current=updated;setState(updated);setClockMs(next.activeMs);
+      sref.current=updated;setState(updated);
       return;
     }
-    void persist(withGame(sref.current, next))
+    void persist(stage(withGame(sref.current, next), prev, next))
       .then(() => {
         const entered = manualEntry(prev, next);
         if (entered) savedInput(entered.after === next.solution[entered.cell]);
         if (eventName) guideEvent(eventName, next, prev.help?.pending);
         onSaved?.(next);
-        if (next.completed && !before) void event("game_completed", gameInfo(next));
       })
       .catch(() => {});
-    setClockMs(next.activeMs);
   }
   function checkpoint() {
     const g = sref.current.current;
@@ -367,6 +405,45 @@ export default function Doku() {
         );
     }
   }
+  useEffect(() => {
+    const update = (source:Blocker, blocked:boolean) => {
+      const before=foreground.blocked;
+      foreground.set(source,blocked);
+      if (!before && foreground.blocked) {
+        clock.current.setRunning(false, performance.now());
+        checkpoint();
+        stopSound();
+      }
+      setExternal(foreground.blocked);
+    };
+    const visibility = () => update("hidden",document.hidden);
+    const focus = () => update("focus",!document.hasFocus());
+    const pageHide = () => update("page",true);
+    const pageShow = () => { visibility(); focus(); update("page",false); };
+    pageShow();
+    document.addEventListener("visibilitychange",visibility);
+    window.addEventListener("blur",focus);
+    window.addEventListener("focus",focus);
+    window.addEventListener("pagehide",pageHide);
+    window.addEventListener("pageshow",pageShow);
+    const unNative=nativeLifecycle(active => {
+      if (active) { focus(); visibility(); }
+      update("android",!active);
+      if (active) window.dispatchEvent(new Event("doku-native-active"));
+    }, () => backRef.current());
+    const unYG=platform.listen(() => update("platform",true), () => update("platform",false));
+    return () => {
+      foreground.cancel();
+      transition.current=false;
+      document.removeEventListener("visibilitychange",visibility);
+      window.removeEventListener("blur",focus);
+      window.removeEventListener("focus",focus);
+      window.removeEventListener("pagehide",pageHide);
+      window.removeEventListener("pageshow",pageShow);
+      unNative();
+      unYG();
+    };
+  }, [foreground]);
   useEffect(() => {
     let dead = false;
     async function boot() {
@@ -403,14 +480,14 @@ export default function Doku() {
         setAccountId(profileStore.current.accountId);
         if (saved) {
           restored.current = true;
+          if (isAndroid()) delivery.committed(saved);
           sref.current = saved;
           setState(saved);
         }
         bootPhase("content");
-        for (const p of puzzles) checkPuzzle(p);
+        // Full catalogue checks run at build time. newGame validates the chosen board.
         bootPhase("render");
         setLoaded(true);
-        platform.ready();
         void platform.ads.prepare();
       } catch (e) {
         if (!dead) {
@@ -427,13 +504,14 @@ export default function Doku() {
     void boot();
     return () => {
       dead = true;
+      delivery.dispose();
       releaseLock.current();
     };
   }, []);
   useEffect(() => {
-    if (external || platformPause || adBusy || !state.settings.sound)
+    if (external || adBusy || !state.settings.sound)
       stopSound();
-  }, [external, platformPause, adBusy, state.settings.sound]);
+  }, [external, adBusy, state.settings.sound]);
   useEffect(() => {
     document.documentElement.dataset.theme = state.settings.theme;
     const updateChrome = () =>
@@ -454,74 +532,27 @@ export default function Doku() {
     if (game && clockGame.current !== game.id) {
       clockGame.current = game.id;
       clock.current = new ActiveClock(game.activeMs);
-      setClockMs(game.activeMs);
     }
     clock.current.setRunning(running, performance.now());
-    if (!running) {
-      setClockMs(clock.current.value(performance.now()));
-      checkpoint();
+    if (!running && wasRunning.current) {
+      if (!failure) checkpoint();
       const g = sref.current.current;
-      if (g)
-        void event("game_checkpoint", {
-          game_id: g.id,
-          active_seconds: Math.floor(g.activeMs / 1000),
-          filled_count: board(g).filter(Boolean).length,
-          hints: g.hints,
-        });
+      if (g && !g.completed) {
+        const reason = foreground.reason ?? (paused ? "manual" : failure ? "save_failed" :
+          page !== "play" ? page : modal ? "dialog" : "interrupted");
+        const snapshot = { ...gameInfo(g), filled_count:board(g).filter(Boolean).length, reason };
+        void queue.current!.flush().then(() => event("game_checkpoint",snapshot)).catch(() => {});
+      }
     }
+    wasRunning.current = running;
     platform.gameplay(running);
     void keepAwake(running && state.settings.keepAwake).catch(() => {});
   }, [running, game?.id, state.settings.keepAwake]);
   useEffect(() => {
-    const interval = setInterval(
-      () => setClockMs(clock.current.value(performance.now())),
-      500,
-    );
-    const save = setInterval(() => {
-      if (running) checkpoint();
-    }, 5000);
-    return () => {
-      clearInterval(interval);
-      clearInterval(save);
-    };
+    if (!running) return;
+    const save = setInterval(checkpoint, 5000);
+    return () => clearInterval(save);
   }, [running]);
-  useEffect(() => {
-    const update = () => {
-        const off = document.hidden || !document.hasFocus();
-        if (off) {
-          clock.current.setRunning(false, performance.now());
-          checkpoint();
-        }
-        setExternal(off);
-      },
-      blur = () => update(),
-      focus = () => update();
-    document.addEventListener("visibilitychange", update);
-    window.addEventListener("blur", blur);
-    window.addEventListener("focus", focus);
-    const unNative = nativeLifecycle(
-      (active) => {
-        if (!active) {
-          clock.current.setRunning(false, performance.now());
-          checkpoint();
-        }
-        if (active) window.dispatchEvent(new Event("doku-native-active"));
-        setExternal(!active);
-      },
-      () => backRef.current(),
-    );
-    const unYG = platform.listen(
-      () => setPlatformPause(true),
-      () => setPlatformPause(false),
-    );
-    return () => {
-      document.removeEventListener("visibilitychange", update);
-      window.removeEventListener("blur", blur);
-      window.removeEventListener("focus", focus);
-      unNative();
-      unYG();
-    };
-  }, [loaded]);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -560,51 +591,9 @@ export default function Doku() {
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [running, page, modal]);
-  useEffect(() => {
-    const validSlot = running && !activeGuide;
-    const update = () => {
-      const r = banner.current?.getBoundingClientRect();
-      const visible =
-        validSlot &&
-        Boolean(r && r.width && r.height) &&
-        r!.bottom <= window.innerHeight &&
-        r!.top >= 0;
-      void platform.ads.banner({
-          visible,
-          top: r?.top ?? 0,
-          viewportWidth: window.innerWidth,
-          width: r?.width ?? 0,
-          height: r?.height ?? 0,
-          bottom: window.innerHeight - (r?.bottom ?? 0),
-          left: r?.left ?? 0,
-        }).catch(() => {});
-
-    };
-    const readyListener = platform.ads.listenReady(update);
-    update();
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update);
-    const ro = new ResizeObserver(update);
-    if (banner.current) ro.observe(banner.current);
-    return () => {
-      if (readyListener) void readyListener.then((l) => l.remove());
-      ro.disconnect();
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update);
-      void platform.ads.banner({
-          visible: false,
-          top: 0,
-          viewportWidth: window.innerWidth,
-          width: 0,
-          height: 0,
-          bottom: 0,
-          left: 0,
-        }).catch(() => {});
-
-    };
-  }, [running, page, Boolean(activeGuide)]);
+  useBanner(banner, running && !activeGuide);
   function back() {
-    if (adBusy || profileBusy) return;
+    if (transition.current || adBusy || profileBusy) return;
     if (activeGuide || (checked && running)) {
       setChecked(false);
       setOpenGuide(null);
@@ -667,8 +656,8 @@ export default function Doku() {
         ?.focus();
     }
   };
-  function start(level: Difficulty, replay = false) {
-    if (failure) return;
+  function start(level: Difficulty, replay = false, source:Origin = "difficulty") {
+    if (failure || profileBusy) return;
     const p =
       nextPuzzle(puzzles, sref.current, level) ??
       (replay ? repeatPuzzle(puzzles, sref.current, level) : null);
@@ -678,89 +667,99 @@ export default function Doku() {
     }
     const previous = sref.current.normal;
     requestBoard("normal");
-    const g = newGame(p, replay);
+    const base = newGame(p, replay);
+    const g = isAndroid() ? trackAttempt(base, source) : base;
     clock.current = new ActiveClock();
     clockGame.current = g.id;
-    setClockMs(0);
-    void persist(withGame(sref.current, g)).then(() => {
+    void persist(stage(withGame(sref.current, g), null, g, true)).then(() => {
       if (previous && !previous.completed) void event("game_replaced", gameInfo(previous));
-      void event("game_started", {
-        ...gameInfo(g), puzzle_id: g.puzzleId, replay, bank_version: 1,
-      });
     }).catch(() => {});
     setModal(null);
     setPaused(false);
     setPage("play");
   }
-  function requestNew(level: Difficulty) {
+  function requestNew(level: Difficulty, source:Origin = "difficulty") {
+    menuAction(source);
     if (state.normal && !state.normal.completed) {
       setModal({ kind: "new", level, replay: !nextPuzzle(puzzles, state, level) });
       return;
     }
-    start(level);
+    start(level, false, source);
   }
   async function leaveResult(target: "home" | "new" | "daily") {
-    if (transition.current || failure) return;
+    if (transition.current || failure || !game?.completed) return;
     transition.current = true;
     setAdBusy(true);
-    try {
-      await queue.current!.flush();
-      const wall = Date.now(),
-        reason = adEligibility(
-          sref.current.ads,
-          sref.current.results.length,
-          wall,
-          performance.now(),
-          lastMono.current,
-        );
-      void event("ad_opportunity", {
-        placement: "result",
-        eligible: reason === "eligible",
-        reason,
-      });
-      if (reason === "eligible")
-        await platform.ads.show(() => {
-          lastMono.current = performance.now();
-          void persist({
-            ...sref.current,
-            revision: sref.current.revision + 1,
-            ads: impression(sref.current.ads, Date.now()),
-          }).catch(() => {});
-        });
-      if (target === "daily") { const next = nextDaily(sref.current, game!.dailyDate!, today); if (next) daily(next); else setPage("home"); }
-      else if (target === "new") start(game!.difficulty);
-      else setPage("home");
-    } catch {
-      setFailure("Не удалось сохранить результат. Повторите сохранение.");
-    } finally {
+    const writer = queue.current!;
+    const origin = game;
+    const finish = () => {
       transition.current = false;
       setAdBusy(false);
+    };
+    const committed = async () => {
+      try { await writer.flush(); return true; }
+      catch {
+        setFailure("Не удалось сохранить результат. Повторите сохранение.");
+        finish();
+        return false;
+      }
+    };
+    if (!await committed()) return;
+    const reason = adEligibility(sref.current.ads, sref.current.results.length,
+      Date.now(), performance.now(), lastMono.current);
+    void event("ad_opportunity", {placement:"result",eligible:reason === "eligible",reason});
+    if (reason === "eligible" && !foreground.blocked && transition.current) {
+      try {
+        await platform.ads.show(() => {
+          if (!transition.current || writer !== queue.current) return;
+          lastMono.current = performance.now();
+          void persist({...sref.current, revision:sref.current.revision + 1,
+            ads:impression(sref.current.ads,Date.now())}).catch(() => {});
+        });
+      } catch {
+        // An unavailable optional ad is not a failed game save.
+        void event("ad_failure",{format:"interstitial",code:"bridge"});
+      }
+      if (!await committed()) return;
     }
+    if (!transition.current) return;
+    foreground.whenActive(() => {
+      finish();
+      const current = sref.current.current;
+      if (pageRef.current !== "play" || !current?.completed ||
+          current.id !== origin.id || writer !== queue.current) return;
+      if (target === "daily" && origin.dailyDate) {
+        const next = nextDaily(sref.current, origin.dailyDate, today);
+        if (next) daily(next, "next"); else setPage("home");
+      } else if (target === "new") start(origin.difficulty, false, "next");
+      else setPage("home");
+    });
   }
-  function resume(g: Game, requested = false) {
-    if (!g.completed && !requested) requestBoard(g.dailyDate ? "resume_daily" : "resume");
-    const freshDaily = g.dailyDate && !sref.current.daily[g.dailyDate];
+  function resume(g: Game, origin?:Origin) {
+    if (failure || profileBusy) return;
+    if (!g.completed && !origin) requestBoard(g.dailyDate ? "resume_daily" : "resume");
+    const fresh = !!g.dailyDate && !sref.current.daily[g.dailyDate];
     clock.current.setRunning(false, performance.now());
     checkpoint();
-    void persist(
-      withGame(
-        sref.current,
-        sref.current.current?.id === g.id ? sref.current.current : g,
-      ),
-    ).then(() => {
-      if (!g.completed)
-        void event(freshDaily ? "game_started" : "game_resumed",
-          { ...gameInfo(g), puzzle_id: g.puzzleId, replay: g.replay, bank_version: 1 });
+    const source = origin ?? (g.dailyDate ? "archive" : "resume");
+    menuAction(source);
+    const latest = sref.current.current?.id === g.id ? sref.current.current : g;
+    const current = isAndroid() ? trackAttempt(latest, fresh ? origin ?? "calendar" : "legacy") : latest;
+    clock.current = new ActiveClock(current.activeMs);
+    clockGame.current = current.id;
+    void persist(stage(withGame(sref.current,current),null,current,fresh)).then(() => {
+      if (!fresh && !current.completed) void event("game_resumed",
+        {...gameInfo(current), ...catalogue(current), resume_source:source});
     }).catch(() => {});
     setPaused(false);
     setPage("play");
   }
-  function daily(date: string) {
+  function daily(date:string, origin:Origin="calendar") {
     if (date < DAILY_START || date > DAILY_END || date > today) return;
     setCalendarMonth(date.slice(0, 7));
     const existing = sref.current.daily[date];
     if (!existing?.completed) requestBoard(existing ? "resume_daily" : "daily");
-    resume(openDaily(sref.current, date), true);
+    resume(openDaily(sref.current, date), origin);
   }
   function settings(patch: Partial<State["settings"]>) {
     void persist({
@@ -780,7 +779,7 @@ export default function Doku() {
   function eraseSelected(g: Game) {
     return g.selected !== null && wrong.includes(g.selected) ? eraseMistake(g) : erase(g);
   }
-  const followingDay = game?.dailyDate ? nextDaily(state,game.dailyDate,today) : null;
+  const followingDay = completed && game?.dailyDate ? nextDaily(state,game.dailyDate,today) : null;
   const onlyActiveLeft = modal?.kind === "new" && modal.replay && state.normal &&
     !state.normal.completed && state.normal.difficulty === modal.level &&
     !state.results.some(r => !r.dailyDate && r.puzzleId === state.normal!.puzzleId);
@@ -805,7 +804,6 @@ export default function Doku() {
           !target.closest(".board,.game-controls") &&
           state.settings.sound &&
           !external &&
-          !platformPause &&
           !adBusy
         )
           playSound("mode");
@@ -842,7 +840,7 @@ export default function Doku() {
             </strong>
             <div className="clock">
               {state.settings.showTimer && (
-                <span aria-label="Активное время">{formatTime(completed ? game.activeMs : clockMs)}</span>
+                <GameTimer key={game.id} clock={clock} running={running} value={game.activeMs}/>
               )}
             </div>
           </div>
@@ -856,7 +854,6 @@ export default function Doku() {
             aria-label="Пауза"
             onClick={() => {
               clock.current.setRunning(false, performance.now());
-              setClockMs(clock.current.value(performance.now()));
               checkpoint();
               setPaused(true);
             }}
@@ -884,8 +881,11 @@ export default function Doku() {
                 return;
               }
               void queue
-                .current!.saveLocal(sref.current)
-                .then(() => setFailure(""))
+                .current!.saveLocal(lastSubmitted.current ?? sref.current)
+                .then(() => {
+                  if (isAndroid() && lastSubmitted.current) delivery.committed(lastSubmitted.current);
+                  setFailure("");
+                })
                 .catch(() => {});
             }}
           >
@@ -900,9 +900,9 @@ export default function Doku() {
         >
           {page === "home" && (
             <Home
-              state={state} today={today} disabled={Boolean(failure)}
-              start={requestNew} resume={resume} choose={() => setModal({ kind: "difficulty" })}
-              daily={() => daily(today)} calendar={() => setPage("daily")}
+              state={state} today={today} disabled={Boolean(failure) || profileBusy}
+              start={level => requestNew(level, "quick")} resume={resume} choose={() => { menuAction("choose"); setModal({ kind: "difficulty" }); }}
+              daily={() => daily(today,"today")} calendar={() => {menuAction("calendar");setPage("daily");}}
               tutorial={showTutorial} stats={() => setPage("stats")} trophies={showTrophies}
             />
           )}
@@ -912,7 +912,7 @@ export default function Doku() {
               <div className="game-layout">
                 <div className="board-wrap">
                   <div
-                    className={`board ${!completed && (paused || external || platformPause) ? "hidden-board" : ""}`}
+                    className={`board ${!completed && (paused || external) ? "hidden-board" : ""}`}
                     role="group"
                     aria-label="Поле судоку 9 на 9"
                   >
@@ -981,7 +981,7 @@ export default function Doku() {
                       );
                     })}
                   </div>
-                  {!completed && (paused || external || platformPause) && (
+                  {!completed && (paused || external) && (
                     <div className="pause-cover">
                       <Glyph name="pause" />
                       <h2>Пауза</h2>
@@ -990,10 +990,8 @@ export default function Doku() {
                         className="primary"
                         onClick={() => {
                           setPaused(false);
-                          setExternal(document.hidden);
-                          setPlatformPause(false);
                         }}
-                        disabled={platformPause}
+                        disabled={external}
                       >
                         Продолжить
                       </button>

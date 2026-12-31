@@ -34,6 +34,8 @@ let boot: Promise<boolean> | undefined;
 let storage: Storage | undefined;
 let ready = false;
 let playing = false;
+let bannerVisible = false;
+let bannerRevision = 0;
 let paused = false;
 const subscribers = new Set<(value: boolean) => void>();
 
@@ -163,11 +165,17 @@ export const yandex = {
     };
   },
   async banner(visible: boolean) {
-    if (!sdk) return;
+    // Android needs every geometry update. The SDK owns the Yandex slot
+    // and needs only visibility changes, including after a resize.
+    if (!sdk || bannerVisible === visible) return;
+    const revision = ++bannerRevision;
+    bannerVisible = visible;
     try {
       if (visible) await sdk.adv.showBannerAdv();
       else await sdk.adv.hideBannerAdv();
-    } catch { /* Optional banner, no game state depends on it. */ }
+    } catch {
+      if (revision === bannerRevision) bannerVisible = !visible;
+    }
   },
   showAd: (onImpression: () => void) => show(sdk?.adv, onImpression),
 };

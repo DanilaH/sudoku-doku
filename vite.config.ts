@@ -18,8 +18,9 @@ export default defineConfig(({ mode }) => ({
   base: './',
   build: {
     outDir: mode === 'yandex' ? 'dist-yandex' : 'dist',
-    // The factory Android 10 WebView predates optional chaining.
-    ...(mode === 'rustore' ? { target: 'chrome74', cssTarget: 'chrome74' } : {}),
+    // Factory Android 10 browsers and WebViews predate optional chaining.
+    target: 'chrome74',
+    cssTarget: 'chrome74',
   },
   test: { include: ['tests/**/*.test.ts'] },
 }));

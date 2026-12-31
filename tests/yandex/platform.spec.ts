@@ -11,6 +11,15 @@ test('SDK markup, pause events, reliable storage and exactly one result ad',asyn
  await page.goto('/');await page.getByRole('button',{name:'Продолжить партию'}).click();
  await expect.poll(()=>page.evaluate(()=>(window as any).sdkEvents.includes('ready'))).toBe(true);
  await expect.poll(()=>page.evaluate(()=>(window as any).sdkEvents.includes('start'))).toBe(true);
+ const bannerCalls=()=>page.evaluate(()=>(window as any).sdkEvents.filter((x:string)=>x==='banner'||x==='hide'));
+ await expect.poll(bannerCalls).toEqual(['banner']);
+ await page.evaluate(async()=>{
+   for(let i=0;i<3;i++) {
+     window.dispatchEvent(new Event('resize'));
+     await new Promise(requestAnimationFrame);
+   }
+ });
+ expect(await bannerCalls()).toEqual(['banner']);
  await page.evaluate(()=>(window as any).sdkHandlers.game_api_pause());await expect(page.getByText('Время остановлено')).toBeVisible();await page.evaluate(()=>(window as any).sdkHandlers.game_api_resume());await expect(page.locator('.pause-cover')).toHaveCount(0);
  await page.locator(`[data-cell="${c}"]`).click();await page.getByRole('button',{name:`Ввести ${g.solution[c]}`,exact:true}).click();await expect(page.getByRole('heading',{name:'Судоку решено'})).toBeVisible();await expect(page.getByText('Сохранено',{exact:true})).toBeAttached();
  await page.evaluate(()=>{const btn=document.querySelector<HTMLButtonElement>('.result .text-button')!;btn.click();btn.click()});await expect(page.locator('.new-game .primary')).toBeVisible();await expect(page.locator('.continue')).toHaveCount(0);expect(await page.evaluate(()=>(window as any).sdkEvents.filter((s:string)=>s==='ad').length)).toBe(1);

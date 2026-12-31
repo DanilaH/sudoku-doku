@@ -4,6 +4,23 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class NativePolicyTest {
+    @Test public void hapticsOnlyAcceptCurrentGameplayFeedbackOnce() {
+        HapticPolicy policy = new HapticPolicy();
+        assertFalse(policy.accept("input", 5, 6));
+        policy.resume(25);
+        assertFalse(policy.accept("note", 30, 31));
+        assertFalse(policy.accept(null, 30, 31));
+        assertTrue(policy.accept("input", 30, 31));
+        assertFalse(policy.accept("input", 30, 32));
+        assertFalse(policy.accept("input", 100, 251));
+        assertTrue(policy.accept("group", 252, 255));
+        policy.pause();
+        assertFalse(policy.accept("win", 312, 320));
+        policy.resume(340);
+        assertFalse(policy.accept("win", 330, 350));
+        assertTrue(policy.accept("win", 351, 355));
+    }
+
     @Test public void firstInstallAttributionSurvivesUpdatesAndDoesNotGuess() {
         String first = InstallSource.resolve(null, 1, 1, "ru.vk.store", "com.nashstore");
         assertEquals("rustore", first);

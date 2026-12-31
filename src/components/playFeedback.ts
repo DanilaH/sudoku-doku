@@ -3,6 +3,8 @@ import { board, digitComplete, type Game } from "../core/game";
 
 export interface Completion {
   message: string;
+  closesGroup: boolean;
+  accent: boolean;
   delays: Map<number, number>;
 }
 
@@ -27,7 +29,11 @@ export function completion(before: Game, after: Game): Completion | null {
     : groups.length > 1 ? "Сразу две области заполнены!"
     : units.indexOf(groups[0]) < 9 ? "Строка заполнена"
     : units.indexOf(groups[0]) < 18 ? "Столбец заполнен" : "Квадрат заполнен";
-  return { message, delays };
+  return {
+    message, delays,
+    closesGroup: groups.length > 0,
+    accent: !after.completed && (groups.length > 1 || (groups.length === 1 && !before.firstGroupDone)),
+  };
 }
 
 export function conflictText(values: number[], cell: number) {

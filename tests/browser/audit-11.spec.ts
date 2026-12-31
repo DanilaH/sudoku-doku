@@ -25,5 +25,5 @@ test('short landscape victory keeps next task accessible',async({page})=>{
   await new Promise<void>((resolve,reject)=>{const r=indexedDB.open('sudoku-doku',1);r.onsuccess=()=>{const db=r.result,t=db.transaction('state','readwrite');t.objectStore('state').put(JSON.stringify(s),'root');t.oncomplete=()=>{db.close();resolve()};t.onerror=()=>reject(t.error)}});return {cell,digit:g.solution[cell]};
  });
  await page.reload();await page.locator('.continue').click();await page.locator(`[data-cell="${last.cell}"]`).click();await page.getByRole('button',{name:`Ввести ${last.digit}`,exact:true}).click();
- const next=page.getByRole('button',{name:'Следующая задача →',exact:true});await expect(next).toBeInViewport();await page.screenshot({path:'artifacts/short-landscape-victory.png',fullPage:true});await next.click();await expect(page.locator('.numpad')).toBeVisible();
+ const next=page.getByRole('button',{name:'Следующая задача',exact:true});await expect(next).toBeInViewport();await page.screenshot({path:'artifacts/short-landscape-victory.png',fullPage:true});await next.click();await expect(page.locator('.numpad')).toBeVisible();
 });

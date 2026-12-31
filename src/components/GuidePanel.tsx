@@ -7,12 +7,14 @@ export interface OpenGuide {
   index: number;
 }
 
-export function GuidePanel({ guide, index, change, apply, close }: {
+export function GuidePanel({ guide, index, change, apply, close, digitFirst, targetSelected }: {
   guide: Guide;
   index: number;
   change: (index: number) => void;
   apply: () => void;
   close: () => void;
+  digitFirst?: boolean;
+  targetSelected?: boolean;
 }) {
   const frame = guide.frames[index];
   const last = guide.frames.length - 1;
@@ -25,49 +27,91 @@ export function GuidePanel({ guide, index, change, apply, close }: {
     ? mistake ? "Стереть ошибку" : "Применить подсказку"
     : reveal ? mistake ? "Как исправить" : "Показать ответ"
     : index ? "Дальше" : "Объяснить";
+  const text = guide.technique === "gap" && frame.stage === "reason"
+    ? digitFirst ? "Выберите пропущенную цифру и нажмите на пустую клетку."
+      : targetSelected ? "Какой цифры от 1 до 9 не хватает? Введите её."
+      : "Проверьте цифры от 1 до 9. Нажмите на пустую клетку."
+    : frame.text;
+
+  // The right-hand shortcut only reveals. Applying or clearing always
+  // requires a different target. Do not route a second tap to a newly
+  // positioned button (Back, Reveal or Apply) under the same finger.
+  const tap = useRef<{ x: number; y: number; at: number; action: string } | null>(null);
+  function guard(e: React.MouseEvent<HTMLElement>) {
+    if (!e.detail) return; // keyboard or assistive activation
+    const button = (e.target as Element).closest("button");
+    if (!button) return;
+    const action = button.dataset.action ?? button.className;
+    const prev = tap.current;
+    const now = performance.now();
+    if (prev && action !== prev.action && now - prev.at < 400 &&
+        Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 25) {
+      e.stopPropagation();
+      return;
+    }
+    tap.current = { x: e.clientX, y: e.clientY, at: now, action };
+  }
+  const eye = (
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/>
+    </svg>
+  );
   return (
     <section className="guide-panel" data-technique={guide.technique}
-      data-stage={frame.stage} aria-label="Подсказка к ходу">
+      data-stage={frame.stage} aria-label="Подсказка к ходу" onClickCapture={guard}>
       <p role="status" aria-live="polite" aria-atomic="true">
-        {frame.inlineExclusions ? frame.text.split(/([1-9])/).map((part, i) =>
-          frame.inlineExclusions!.includes(Number(part)) ? <s key={i}>{part}</s> : part
-        ) : frame.text}
+        {frame.inlineExclusions ? text.split(/([1-9][.,]?)/).map((part, i) =>
+          frame.inlineExclusions!.includes(Number(part[0])) ? (
+            <span key={i} className="guide-exclusion"><s>{part[0]}</s>{part.slice(1)}</span>
+          ) : part
+        ) : text}
       </p>
-      <button ref={primary} className="guide-primary" aria-label={next}
+      <button ref={primary} className={reveal ? "guide-primary guide-reveal" : "guide-primary"} aria-label={next}
+        data-action={done ? "apply" : reveal ? "reveal" : "advance"}
         onClick={done ? apply : () => change(index + 1)}>
-        {done ? mistake ? "Стереть" : "Вписать" : reveal ? mistake ? "Как исправить" : "Ответ" : next}
+        {done ? mistake ? "Стереть" : "Вписать" : reveal ? <>{eye}{mistake ? "Разбор" : "Ответ"}</> : next}
       </button>
-      <button className="guide-close" aria-label="Закрыть подсказку" onClick={close}>×</button>
       {index ? (
         <button className="guide-back" aria-label="Предыдущий шаг" onClick={() => change(index - 1)}>
-          <span aria-hidden="true">←</span> Назад
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M20 12H4m7-7-7 7 7 7"/>
+          </svg>
+          Назад
         </button>
       ) : (
-        <button className="guide-skip" onClick={mistake ? apply : () => change(last)}
-          aria-label={mistake ? "Стереть ошибку" : "Показать ответ"}>
-          <span aria-hidden="true">{mistake ? "⌫" : "?"}</span>
-          {mistake ? "Стереть" : "Ответ"}
+        <button className="guide-skip" onClick={() => change(last)}
+          aria-label={mistake ? "Как исправить" : "Показать ответ"}>
+          {eye}{mistake ? "Разбор" : "Ответ"}
         </button>
       )}
+      <button className="guide-close" aria-label="Закрыть подсказку" onClick={close}>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        Закрыть
+      </button>
     </section>
   );
 }
 
-export function guideCell(frame: GuideFrame, cell: number, error: boolean) {
+export function guideCell(frame: GuideFrame, cell: number, error: boolean, promptTarget = false) {
   const focus = frame.focus.includes(cell);
   const area = frame.area.includes(cell);
   const blocked = frame.blocked.filter(r => r.cell === cell).map(r => r.digit);
   const candidates = frame.candidates?.filter(r => r.cell === cell && !blocked.includes(r.digit)).map(r => r.digit) ?? [];
+  const question = promptTarget && (focus || area) && !blocked.length && !candidates.length;
   const classes = [
     area ? "guide-area" : "", focus ? "guide-focus" : "",
     error ? "guide-error" : "", blocked.length && !frame.inlineExclusions ? "guide-blocked" : "",
   ].join(" ");
   const description = [
     error ? ", ошибка" : focus ? ", подсказка" : area ? ", выделенная область" : "",
+    question ? ", пропущенная цифра" : "",
     candidates.length ? ", варианты " + candidates.join(", ") : "",
     blocked.length ? ", исключены " + blocked.join(", ") : "",
   ].join("");
-  const marks = blocked.length && frame.inlineExclusions ? (
+  const marks = question || (blocked.length && frame.inlineExclusions) ? (
     <span className="guide-question" aria-hidden="true">?</span>
   ) : blocked.length || candidates.length ? (
     <span className="guide-marks" aria-hidden="true">

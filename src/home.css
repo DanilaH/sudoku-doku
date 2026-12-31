@@ -88,6 +88,9 @@ html[data-theme="dark"] .page-home {
 .new-game { margin:auto 0; padding:8px 0; }
 .home-art {
   display:grid;
+  width:var(--art);
+  cursor:pointer;
+  touch-action:manipulation;
   place-items:center;
   height:var(--art);
   margin:0 auto var(--art-gap);
@@ -256,6 +259,8 @@ html[data-theme="dark"] .page-home {
   .home-profile:hover { color:var(--home-link); }
 }
 @media (prefers-reduced-motion:no-preference) {
+  .home-art { transition:transform 140ms ease-out; }
+  .home-art:active { transform:scale(.96); transition-duration:60ms; }
   .opening-square .missing { animation:spot 520ms ease-out; }
   @keyframes spot { from { background:var(--surface); box-shadow:none; } }
 }

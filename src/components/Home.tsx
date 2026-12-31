@@ -31,21 +31,21 @@ export function HomeIcon({ name }: { name: keyof typeof paths }) {
 function OpeningSquare() {
   // The lower left box in the first guided puzzle.
   return (
-    <div className="opening-square" aria-hidden="true">
+    <span className="opening-square" aria-hidden="true">
       {openingPattern.map(d =>
         <span key={d} className={!d ? "missing" : undefined}>{d || "?"}</span>
       )}
-    </div>
+    </span>
   );
 }
 
 function BoardPreview({ game }: { game: Game }) {
   return (
-    <div className="board-preview" aria-hidden="true">
+    <span className="board-preview" aria-hidden="true">
       {board(game).map((digit, i) =>
         <span key={i} className={game.entries[i] ? "written" : undefined}>{digit || ""}</span>
       )}
-    </div>
+    </span>
   );
 }
 
@@ -76,6 +76,7 @@ export function Home({ state, today, disabled, start, resume, choose,
   daily, calendar, tutorial, stats, trophies }: HomeProps) {
   const { normal } = state;
   const saved = normal && !normal.completed ? normal : null;
+  const action = saved ? "Продолжить партию" : normal ? "Следующая задача" : "Начать лёгкую партию";
   const level = normal?.difficulty ?? "EASY";
   const available = today >= DAILY_START && today <= DAILY_END;
   const current = state.daily[today];
@@ -96,17 +97,17 @@ export function Home({ state, today, disabled, start, resume, choose,
     <section className="home" aria-label="Главное меню">
       <section className="new-game">
         <div className={saved ? "saved-overview" : "opening"}>
-          <div className="home-art">
+          <label className="home-art" htmlFor="play-puzzle" aria-hidden="true">
             {saved ? <BoardPreview game={saved} /> : <OpeningSquare />}
-          </div>
+          </label>
           <h1>{saved ? savedTitle[level] : normal ? "Ещё одну партию?" : "Начнём с простого?"}</h1>
           <p>{saved
             ? remaining(saved) + (state.settings.showTimer ? " · " + formatTime(saved.activeMs) : "")
             : normal ? levelName[level] + " уровень" : "Подсказки объяснят каждый шаг"}</p>
         </div>
-        <button className={saved ? "primary continue" : "primary"} disabled={disabled}
+        <button id="play-puzzle" aria-label={action} className={saved ? "primary continue" : "primary"} disabled={disabled}
           onClick={() => saved ? resume(saved) : start(level)}>
-          {saved ? "Продолжить партию" : normal ? "Следующая задача" : "Начать лёгкую партию"}
+          {action}
           <HomeIcon name="arrow" />
         </button>
         <button className="choose-difficulty" disabled={disabled} onClick={choose}>

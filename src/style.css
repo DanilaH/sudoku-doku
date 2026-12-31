@@ -464,34 +464,53 @@ dd {
   max-width: 420px;
 }
 .setting input {
+  -webkit-appearance: none;
   appearance: none;
-  width: 42px;
+  width: 46px;
   height: 26px;
   border-radius: 20px;
   flex-shrink: 0;
-  background: var(--line);
+  background: var(--wash);
   position: relative;
   margin: 0;
   cursor: pointer;
   border: 1px solid var(--muted);
 }
-.setting input:before {
+.setting input::before {
   content: "";
   position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 18px;
-  height: 18px;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
-  background: var(--surface);
+  background: var(--muted);
+  box-shadow: 0 1px 2px #15273833;
+}
+.setting input::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  top: 6px;
+  width: 4px;
+  height: 8px;
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  opacity: 0;
 }
 .setting input:checked {
   background: var(--accent);
   border-color: var(--accent);
 }
-.setting input:checked:before {
-  left: 19px;
+.setting input:checked::before {
+  transform: translateX(20px);
   background: #fff;
+}
+.setting input:checked::after { opacity: 1; }
+@media (forced-colors: active) {
+  .setting input { appearance: auto; }
+  .setting input::before, .setting input::after { display: none; }
 }
 .help {
   font-size: 14px;
@@ -759,32 +778,6 @@ dd {
     margin-top: 16px;
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .simple,
-  .home {
-    animation: arrive 0.16s ease-out;
-  }
-  button:active:not(:disabled) {
-    transform: translateY(1px);
-  }
-  .cell:active:not(:disabled) {
-    transform: none;
-  }
-  .setting input:before {
-    transition: left 0.12s ease-out;
-  }
-  @keyframes arrive {
-    from {
-      opacity: 0.7;
-      transform: translateY(3px);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
-}
-
 
 /* Archive rewards and interaction rhythm. */
 .month-reward {
@@ -933,10 +926,12 @@ progress::-webkit-progress-value {
   .screen-content.screen-back {
     animation-name: screen-back;
   }
-  .screen-content .simple,
-  .screen-content .home {
-    animation: none;
+  .setting input { transition: background-color 140ms, border-color 140ms; }
+  .setting input::before {
+    transition: transform 155ms cubic-bezier(.2,.8,.3,1.1), background-color 120ms;
   }
+  .setting input::after { transition: opacity 80ms; }
+  .setting input:checked::after { transition-delay: 65ms; }
   .calendar,
   .trophy-grid {
     animation: screen-in 220ms ease-out;
@@ -950,37 +945,38 @@ progress::-webkit-progress-value {
   .pause-cover {
     animation: veil-in 170ms ease-out;
   }
-  .result {
-    animation: panel-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
-  }
+  /* Keep actions visible and fixed while the last wave reaches the title. */
+  .result { animation: result-in 240ms ease-out; }
   .win-mark {
-    animation: medal-in 480ms cubic-bezier(0.18, 0.8, 0.3, 1.2) both;
+    animation: medal-in 290ms cubic-bezier(0.18, 0.8, 0.3, 1.2) 190ms both;
   }
   button {
     transition:
       background-color 130ms,
       border-color 130ms,
       box-shadow 130ms,
-      transform 110ms;
+      transform 125ms cubic-bezier(.2,.8,.3,1.1);
   }
   button:active:not(:disabled) {
     transform: scale(0.97);
+    transition-duration: 0ms;
   }
   .cell:active:not(:disabled) {
     transform: none;
   }
   .cell {
     transition:
-      background-color 110ms,
-      color 110ms;
+      background-color 100ms ease-out,
+      box-shadow 85ms ease-out,
+      color 95ms ease-out;
   }
   .cell > .entered-digit {
-    animation: digit-in 150ms ease-out;
+    animation: digit-pop 150ms ease-out;
   }
-  .tools [aria-pressed="true"],
   .notes i.note-present {
-    animation: digit-in 160ms ease-out;
+    animation: digit-in 115ms ease-out;
   }
+  .tools [aria-pressed="true"] svg { animation: digit-in 145ms ease-out; }
   .trophy-card:active .trophy-art {
     transform: rotate(-5deg) scale(1.06);
   }
@@ -1038,6 +1034,15 @@ progress::-webkit-progress-value {
       transform: none;
     }
   }
+  @keyframes digit-pop {
+    from { opacity: .7; transform: scale(.91); }
+    60% { opacity: 1; transform: scale(1.07); }
+    to { transform: scale(1); }
+  }
+  @keyframes result-in {
+    from { opacity: .45; }
+    to { opacity: 1; }
+  }
   @keyframes medal-in {
     from {
       opacity: 0;
@@ -1090,3 +1095,4 @@ progress::-webkit-progress-value {
   body, .boot { min-height: 100vh; }
   .modal { max-height: calc(100vh - 40px); }
 }
+.text-button > svg { margin-left:5px; vertical-align:middle; width:18px; height:18px; }

@@ -35,7 +35,7 @@ import {
   keepAwake,
   nativeLifecycle,
 } from "./platform";
-import { Native, isAndroid } from "./platform/native";
+import { Native, isAndroid, playHaptic } from "./platform/native";
 import { DAILY_START, DAILY_END, nextDaily, openDaily } from "./core/daily";
 import { playSound, stopSound } from "./platform/sound";
 import { Trophies } from "./components/Trophies";
@@ -63,6 +63,9 @@ import "./style.css";
 import "./home.css";
 import "./play.css";
 import "./guide.css";
+function releaseKey(e: React.PointerEvent<HTMLButtonElement>) {
+  delete e.currentTarget.dataset.down;
+}
 const labels: Record<Difficulty, string> = {
   EASY: "Лёгкий",
   MEDIUM: "Средний",
@@ -176,6 +179,13 @@ export default function Doku() {
     backRef = useRef(() => {}),
     actionRef = useRef<(key: string) => void>(() => {}),
     releaseLock = useRef<() => void>(() => {});
+  const lastPlayTap = useRef<{x: number; y: number; at: number} | null>(null);
+  const [trace, setTrace] = useState<{ cell: number; erased: number; history: boolean } | null>(null);
+  useEffect(() => {
+    if (!trace) return;
+    const timer = setTimeout(() => setTrace(null), 230);
+    return () => clearTimeout(timer);
+  }, [trace]);
   const [success, setSuccess] = useState<Completion | null>(null);
   const [checked, setChecked] = useState(false);
   useEffect(() => {
@@ -204,6 +214,8 @@ export default function Doku() {
     setOpenGuide(null);
     setChecked(false);
     setSuccess(null);
+    setTrace(null);
+    lastPlayTap.current = null;
   }, [game?.id, page]);
   const completed = Boolean(game?.completed);
   useEffect(() => { if (completed && page === "play") window.scrollTo({top:0,behavior:"instant"}); }, [completed,page]);
@@ -321,7 +333,7 @@ export default function Doku() {
     const wrong = errors(game);
     const first = wrong.includes(game.selected ?? -1) ? game.selected : wrong[0];
     if (first != null) {
-      gameAction(g => ({ ...g, selected: first, activeDigit: null, noteMode: false }));
+      gameAction(g => ({ ...g, selected: first, activeDigit: null, noteMode: false }), undefined, "inspect");
       document.querySelector<HTMLButtonElement>(`[data-cell="${first}"]`)?.focus({preventScroll: true});
     }
   }
@@ -336,7 +348,7 @@ export default function Doku() {
       if (stage === "reason") guideEvent("hint_explained", saved);
       if (stage === "answer")
         guideEvent(guide.technique === "error" ? "hint_correction_shown" : "hint_answer_shown", saved);
-    });
+    }, "inspect");
   }
   function askForHelp() {
     if (!game || !running) return;
@@ -348,13 +360,17 @@ export default function Doku() {
     }
     showGuide(guide, resumeFrame(game, guide), true);
   }
-  function gameAction(fn: (g: Game) => Game, onSaved?: (saved: Game) => void) {
+  function historyStep(redo = false) {
+    gameAction(g => travel(g, redo), undefined, "history");
+  }
+  function gameAction(fn: (g: Game) => Game, onSaved?: (saved: Game) => void,
+    action: "play" | "inspect" | "history" = "play") {
     if (failure || adBusy || foreground.blocked) return;
     const prev = sref.current.current;
     if (!prev) return;
     const timed = { ...prev, activeMs: clock.current.value(performance.now()) };
     const { game: updatedGame, eventName } = followUp(prev, fn(timed));
-    const next = trackMove(prev, updatedGame);
+    let next = trackMove(prev, updatedGame);
     if (opening && (next.entries !== prev.entries || next.help || next.noteMode ||
         next.inputMode === "digit" || (next.selected !== null && next.selected !== openingCell))) {
       setOpeningId(null);
@@ -366,24 +382,36 @@ export default function Doku() {
     const changed = cell >= 0;
     const warning = changed && ((state.settings.conflicts && conflicts(next).includes(cell)) ||
       (state.settings.autoCheck && errors(next).includes(cell)));
-    const move = changed && !warning ? completion(prev, next) : null;
+    const history = action === "history";
+    const move = changed && !warning && !history ? completion(prev, next) : null;
+    if (move?.closesGroup && !next.firstGroupDone) next = { ...next, firstGroupDone: true };
+    const cleared = changed && !next.entries[cell] && !next.notes[cell];
+    const affected = changed ? cell : history ? next.notes.findIndex((v, i) => v !== prev.notes[i]) : -1;
+    setTrace((history && affected >= 0) || cleared
+      ? { cell: affected, erased: cleared ? prev.entries[cell] : 0, history } : null);
     if (changed) {
       setOpenGuide(null);
       setChecked(false);
     }
     setSuccess(move);
-    if (state.settings.sound && !external && !adBusy) {
-      if (next.completed && !before) playSound("win");
-      else if (move) playSound("group");
-      else if (changed) playSound(warning ? "conflict" : next.entries[cell] ? "input" : "erase");
-      else if (next.notes !== prev.notes) playSound("note");
-      else if (
-        next.noteMode !== prev.noteMode ||
-        next.inputMode !== prev.inputMode ||
-        next.activeDigit !== prev.activeDigit
-      )
-        playSound("mode");
-      else if (next.selected !== prev.selected) playSound("select");
+    if (!external && !adBusy && action !== "inspect") {
+      const won = next.completed && !before;
+      const note = !changed && next.notes !== prev.notes && next.notes.some((v, i) => v !== prev.notes[i]);
+      if (state.settings.sound) {
+        if (won) playSound("win");
+        else if (history) { if (changed || note) playSound("mode"); }
+        else if (move?.accent) playSound("group");
+        else if (changed) playSound(warning ? "conflict" : next.entries[cell] ? "input" : "erase");
+        else if (note) playSound(next.noteMode && next.notes.some((v, i) => v & ~prev.notes[i]) ? "note" : "erase");
+        else if (next.noteMode !== prev.noteMode || next.inputMode !== prev.inputMode ||
+            next.activeDigit !== prev.activeDigit) playSound("mode");
+        else if (next.selected !== prev.selected) playSound("select");
+      }
+      if (state.settings.haptics && !history && changed && !warning && next.entries[cell]) {
+        if (won) playHaptic("win");
+        else if (move?.accent) playHaptic("group");
+        else if (manualEntry(prev, next)) playHaptic("input");
+      }
     }
     // Selection and input preferences are UI state. The next move/checkpoint saves them.
     if (next.entries === prev.entries && next.notes === prev.notes &&
@@ -650,8 +678,8 @@ export default function Doku() {
     else if (key === "Backspace" || key === "Delete") gameAction(eraseSelected);
     else if (key.toLowerCase() === "n")
       gameAction((g) => ({ ...g, noteMode: !g.noteMode }));
-    else if (key.toLowerCase() === "z") gameAction((g) => travel(g));
-    else if (key.toLowerCase() === "y") gameAction((g) => travel(g, true));
+    else if (key.toLowerCase() === "z") historyStep();
+    else if (key.toLowerCase() === "y") historyStep(true);
     else if (key.startsWith("Arrow")) {
       const c = g.selected ?? (opening ? openingCell : 40),
         r = Math.floor(c / 9),
@@ -791,7 +819,7 @@ export default function Doku() {
   const checking = running && checked;
   const wrong = game && (checking || state.settings.autoCheck) ? errors(game) : [];
   const repeats = game && state.settings.conflicts && !checking ? conflicts(game) : [];
-  const bad = [...wrong, ...repeats];
+  const bad = [...wrong, ...repeats.filter(c => !game?.givens[c])];
   const full = running && b.every(Boolean);
   function eraseSelected(g: Game) {
     return g.selected !== null && wrong.includes(g.selected) ? eraseMistake(g) : erase(g);
@@ -815,6 +843,17 @@ export default function Doku() {
     <main
       onClickCapture={(e) => {
         const target = (e.target as HTMLElement).closest("button");
+        // A second tap on the final number can now land on the result action.
+        // Only guard that change of target, never keyboard or consecutive moves.
+        if (e.detail && target?.closest(".game-controls")) {
+          const { clientX: x, clientY: y } = e;
+          const at = performance.now(), last = lastPlayTap.current;
+          if (!completed) lastPlayTap.current = { x, y, at };
+          else if (last && at - last.at < 400 && Math.hypot(x - last.x, y - last.y) < 25) {
+            e.stopPropagation();
+            return;
+          }
+        }
         if (
           target &&
           !target.disabled &&
@@ -929,14 +968,17 @@ export default function Doku() {
               <div className="game-layout">
                 <div className="board-wrap">
                   <div
-                    className={`board ${!completed && (paused || external) ? "hidden-board" : ""}`}
+                    key={game.id}
+                    className={`board board-arrive ${!completed && (paused || external) ? "hidden-board" : ""}`}
                     role="group"
                     aria-label="Поле судоку 9 на 9"
                     aria-describedby={opening ? "opening-cue" : undefined}
                   >
                     {b.map((d, c) => {
                       const help = frame && guideCell(frame, c,
-                        activeGuide?.guide.technique === "error" && activeGuide.guide.cell === c);
+                        activeGuide?.guide.technique === "error" && activeGuide.guide.cell === c,
+                        !d && !game.notes[c] && selected !== c &&
+                          (activeGuide?.guide.technique === "gap" || frame.focus.includes(c)));
                       const focusDigit =
                           game.inputMode === "digit"
                             ? game.activeDigit
@@ -958,7 +1000,8 @@ export default function Doku() {
                             : "",
                           !completed && !frame && same ? "same" : "",
                           !completed && selected === c ? "selected" : "",
-                          bad.includes(c) ? "bad" : "",
+                          bad.includes(c) ? "bad" : repeats.includes(c) ? "conflict-peer" : "",
+                          trace?.history && trace.cell === c ? "history-changed" : "",
                           c % 9 === 2 || c % 9 === 5 ? "block-right" : "",
                           Math.floor(c / 9) === 2 || Math.floor(c / 9) === 5
                             ? "block-bottom"
@@ -985,6 +1028,8 @@ export default function Doku() {
                             )
                           }
                         >
+                          {trace?.cell === c && trace.erased > 0 && !d && !frame &&
+                            <span className="erased-digit" aria-hidden="true" data-digit={trace.erased} />}
                           {d ? (
                             <span className={game.givens[c] ? "given-digit" : "entered-digit"} key={d}>{d}</span>
                           ) : help?.marks && !(game.noteMode && game.notes[c]) ? help.marks : (
@@ -1025,9 +1070,7 @@ export default function Doku() {
                         Судоку решено
                       </h2>
                       <p className="result-caption">
-                        {game.hints || game.help?.answers
-                          ? `Ответов показано — ${game.help?.answers ?? 0} · Автоподстановок — ${game.hints}`
-                          : "Все цифры на своих местах"}
+                        {game.hints ? "Все цифры на своих местах" : "Все цифры вписаны вами"}
                       </p>
                       {game.dailyDate &&
                         (() => {
@@ -1065,7 +1108,8 @@ export default function Doku() {
                             : void leaveResult("new")
                         }
                       >
-                        {game.dailyDate ? followingDay ? `Задача за ${followingDay.split("-").reverse().join(".")} →` : "На сегодня всё · В меню" : nextPuzzle(puzzles,state,game.difficulty) ? "Следующая задача →" : "Повторить уровень →"}
+                        {game.dailyDate ? followingDay ? `Задача за ${followingDay.split("-").reverse().join(".")}` : "На сегодня всё · В меню" : nextPuzzle(puzzles,state,game.difficulty) ? "Следующая задача" : "Повторить уровень"}
+                        <HomeIcon name="arrow" />
                       </button>
                       {game.dailyDate && <button className="text-button" disabled={adBusy} onClick={()=>{setCalendarMonth(game.dailyDate!.slice(0,7));setPage("daily")}}>К календарю</button>}
                       <button
@@ -1081,6 +1125,8 @@ export default function Doku() {
                       <div className="move-cue">
                         {activeGuide ? (
                           <GuidePanel {...activeGuide}
+                            digitFirst={game.inputMode === "digit"}
+                            targetSelected={selected === activeGuide.guide.cell}
                             change={index => showGuide(activeGuide.guide, index)}
                             close={() => setOpenGuide(null)}
                             apply={() => {
@@ -1120,7 +1166,7 @@ export default function Doku() {
                       </div>
                       <div className="tools">
                         <button
-                          onClick={() => gameAction((g) => travel(g))}
+                          onClick={() => historyStep()}
                           disabled={!running || !game.undo.length}
                         >
                           <Glyph name="undo" />
@@ -1161,11 +1207,17 @@ export default function Doku() {
                           return (
                             <button
                               key={d}
+                              onPointerDown={e => { if (e.isPrimary) e.currentTarget.dataset.down = ""; }}
+                              onPointerUp={releaseKey}
+                              onPointerCancel={releaseKey}
+                              onPointerLeave={releaseKey}
+                              onLostPointerCapture={releaseKey}
                               disabled={
                                 !running ||
                                 (game.inputMode === "digit"
                                   ? complete
                                   : selected === null || Boolean(game.givens[selected]) ||
+                                    (complete && !game.noteMode && game.entries[selected] !== d) ||
                                     (game.noteMode && Boolean(game.entries[selected])))
                               }
                               onClick={() =>
@@ -1228,7 +1280,7 @@ export default function Doku() {
                         </details>
                         <button
                           disabled={!running || !game.redo.length}
-                          onClick={() => gameAction((g) => travel(g, true))}
+                          onClick={() => historyStep(true)}
                         >
                           <Glyph name="redo" />
                           <span>Повтор</span>
@@ -1334,13 +1386,14 @@ export default function Doku() {
                         "Ввод убирает эту цифру из заметок соседних клеток. Отмена возвращает их.",
                       ],
                       ["sound", "Звуки", "Отклик на ввод и действия"],
+                      ["haptics", "Вибрация", "Лёгкий отклик на ввод цифр и завершение областей"],
                     ],
                   ],
                 ] as const
               ).map(([title, items]) => (
                 <section className="settings-group" key={title}>
                   <h2>{title}</h2>
-                  {items.filter(([key])=>key!=="keepAwake" || touchUI).map(([key, label, description]) => (
+                  {items.filter(([key]) => (key !== "keepAwake" || touchUI) && (key !== "haptics" || isAndroid())).map(([key, label, description]) => (
                     <label className="setting" key={key}>
                       <span>
                         <strong>{label}</strong>
@@ -1356,7 +1409,7 @@ export default function Doku() {
                 </section>
               ))}
               <button className="text-button" onClick={showTutorial}>
-                Как играть →
+                Как играть <HomeIcon name="arrow" />
               </button>
               {!touchUI && <><h2>Управление с клавиатуры</h2>
               <p className="help">
@@ -1368,7 +1421,7 @@ export default function Doku() {
                 className="text-button"
                 onClick={() => setPage("privacy")}
               >
-                Конфиденциальность и данные →
+                Конфиденциальность и данные <HomeIcon name="arrow" />
               </button>
               <p className="footnote">Версия {appVersion} · Банк 2 · Ежедневные 2</p>
             </section>
@@ -1423,7 +1476,7 @@ export default function Doku() {
             {modal.kind === "difficulty" ? (
               <>
                 <h2>Выберите сложность</h2>
-                <div className="difficulty-list">{levels.map(level => <button key={level} aria-label={labels[level]} onClick={() => requestNew(level)}><span>{labels[level]}</span><small>{bankProgress(puzzles,state.results,level).solved}/{bankProgress(puzzles,state.results,level).total}</small><span>→</span></button>)}</div>
+                <div className="difficulty-list">{levels.map(level => <button key={level} aria-label={labels[level]} onClick={() => requestNew(level)}><span>{labels[level]}</span><small>{bankProgress(puzzles,state.results,level).solved}/{bankProgress(puzzles,state.results,level).total}</small><HomeIcon name="arrow" /></button>)}</div>
               </>
             ) : (
               <>

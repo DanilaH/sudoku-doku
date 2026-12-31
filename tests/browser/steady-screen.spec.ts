@@ -143,7 +143,8 @@ test("visible duplicates are flagged by default, other mistakes only on request"
   await entry.tap();
   await key(page, "2").tap();
   // R1C1 is a given 2. Both ends of the conflict should stand out.
-  await expect(cell(page, 0)).toHaveClass(/\bbad\b/);
+  await expect(cell(page, 0)).toHaveClass(/\bconflict-peer\b/);
+  await expect(cell(page, 0)).not.toHaveAttribute("aria-invalid", "true");
   await expect(entry).toHaveClass(/\bbad\b/);
   await entry.tap();
   await key(page, "8").tap();

@@ -170,6 +170,14 @@ public class UpgradeGameTest {
     }
 
     @Test public void verifyProgress() throws Exception {
+        String haptics = "Array.from(document.querySelectorAll('.setting')).find(el=>el.textContent.includes('Вибрация')).querySelector('input')";
+        click("[aria-label='Настройки']");
+        until("!!document.querySelector('.setting input')");
+        until(haptics + ".checked");
+        js(haptics + ".click()");
+        until("!" + haptics + ".checked && " + SAVED);
+        home();
+        assertFalse(state().getJSONObject("settings").getBoolean("haptics"));
         String expected = app.getSharedPreferences("upgrade-test", 0).getString("witness", null);
         assertNotNull("Existing test progress must survive the install", expected);
         startBoard(".continue");
@@ -186,5 +194,6 @@ public class UpgradeGameTest {
         until("document.querySelectorAll('.entered-digit').length===1");
         assertNoOpeningCue();
         assertEquals(expected, witness(state()));
+        assertFalse(state().getJSONObject("settings").getBoolean("haptics"));
     }
 }

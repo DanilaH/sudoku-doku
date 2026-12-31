@@ -182,6 +182,11 @@ public class OfflineGameTest {
    waitFor(s,"!!document.querySelector('.board') && !document.querySelector('.cell').disabled");
    waitForOpeningCue(s);
    screenshot("android-board.png", s);
+   // Observe real bridge completions, including on emulators with no vibrator.
+   evaluate(s, "(()=>{window.pulses=[];const cap=window.Capacitor, original=cap.nativePromise;" +
+       "cap.nativePromise=function(plugin,method,options){const call=original.apply(this,arguments);" +
+       "if(plugin==='DokuNative'&&method==='haptic')call.then(()=>window.pulses.push(options.kind)," +
+       "()=>window.pulses.push('rejected'));return call;};})()");
    assertEquals("true",evaluate(s,"(()=>{const r=document.querySelector('.board').getBoundingClientRect();return r.width>0 && Math.abs(r.width-r.height)<=1})()"));
    tap(s,"[data-cell=\""+cell+"\"]");
    waitFor(s,"!!document.querySelector('.cell.selected[data-cell=\"65\"]') && !document.querySelector('[aria-label=\"Ввести 3\"]').disabled");
@@ -190,6 +195,7 @@ public class OfflineGameTest {
    tap(s,"[aria-label=\"Ввести 3\"]");
    waitFor(s,"document.querySelector('[data-cell=\""+cell+"\"]').innerText==='3' && document.querySelector('.save-status').innerText==='Сохранено'");
    assertOpeningGone(s);
+   waitFor(s,"window.pulses.join(',')==='group'");
    assertEquals("Leave the right box to the player", "true", evaluate(s,
        "document.querySelectorAll('.entered-digit').length===1 && !document.querySelector('.guide-panel') && " +
        "document.querySelector('.entry[data-cell=\"80\"]:not(:disabled)').innerText.trim()===''"));

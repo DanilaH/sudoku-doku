@@ -13,9 +13,9 @@ jobs:
     timeout-minutes: 25
     # Last verified public preview. Bump all three when advancing the fixture.
     env:
-      PREVIOUS_REF: 5553460ee3a3c0e3ca097612c9981ca972818f3d
-      PREVIOUS_SHA256: 5453d4170822da5605362a81ebed35fdd1278820566fa0ed83772c276b2be3e8
-      PREVIOUS_VERSION: '0.15.5'
+      PREVIOUS_REF: 30463571c02cc27372964a719dda806e84c5ae5d
+      PREVIOUS_SHA256: 98bd53ffd1c9bd4faa95bacbdd03d5a4ac88fa8e4ff98d3869e4f3db7ae1ffb3
+      PREVIOUS_VERSION: '0.16.0'
     steps:
       - uses: actions/checkout@v4
         with:

@@ -1,6 +1,8 @@
-let generation = 0;
+import desk from "./desk.wav?inline";
+
+let buffer: Promise<AudioBuffer> | undefined;
 let context: AudioContext | undefined;
-const active = new Set<OscillatorNode>();
+const active = new Set<AudioBufferSourceNode>();
 let last = -Infinity;
 let resuming: Promise<void> | undefined;
 let latestCue = 0;
@@ -11,7 +13,7 @@ function activate(ctx:AudioContext) {
   return resuming;
 }
 export function stopSound() {
-  generation++;
+  latestCue++; last = -Infinity;
   for (const o of active) {
     try {
       o.stop();
@@ -21,7 +23,28 @@ export function stopSound() {
   if (context?.state === "running") void context.suspend().catch(() => {});
 }
 export type Sound = "select" | "input" | "note" | "erase" | "mode" | "conflict" | "group" | "win";
-// Short, damped wooden/mallet tones; generated locally, no audio downloads.
+// Four 160 ms slots of original Sound recordings in one embedded WAV.
+// Tuples are [slot, playback speed, level, delay in seconds].
+const tick = 0, wood = 1, graphite = 2, rubber = 3;
+const cues: Record<Sound, readonly [number, number, number, number][]> = {
+  select: [[tick, 1, .8, 0]],
+  input: [[wood, 1, .86, 0]],
+  note: [[graphite, 1, .8, 0]],
+  erase: [[rubber, 1, 1.25, 0]],
+  mode: [[tick, .85, 1.2, 0]],
+  conflict: [[wood, .73, .57, 0]],
+  group: [[wood, 1, 1, 0], [wood, 1.23, .52, .092]],
+  win: [[wood, .94, .98, 0], [wood, 1.1, .78, .105], [wood, 1.31, .64, .245]],
+};
+function load(ctx: AudioContext) {
+  if (!buffer) {
+    const bytes = atob(desk.slice(desk.indexOf(",") + 1));
+    buffer = ctx.decodeAudioData(Uint8Array.from(bytes, c => c.charCodeAt(0)).buffer)
+      .catch(err => { buffer = undefined; throw err; });
+  }
+  return buffer;
+}
+
 export function playSound(kind: Sound) {
   if (document.hidden) return;
   const now = performance.now();
@@ -29,59 +52,29 @@ export function playSound(kind: Sound) {
   last = now;
   try {
     context ??= new AudioContext();
-    const ctx = context,
-      token = generation, cue = ++latestCue;
-    void activate(ctx)
-      .then(() => {
-        if (document.hidden || token !== generation || cue !== latestCue || active.size > 24) return;
-        // Never replay a backlog once an audio gesture or device wakes up.
-        if (performance.now() - now > (kind === "win" ? 350 : 150)) return;
-        // One response per gesture. A duplicate gets a muted tap, a closed
-        // group a brief rising pair. No answer is disclosed by sound alone.
-        const notes = {
-          select: [523], input: [587.33], note: [880], erase: [294],
-          mode: [392], conflict: [220], group: [587.33, 880],
-          win: [523.25, 659.25, 783.99, 1046.5],
-        }[kind];
-        const duration = {
-          select: 0.035, input: 0.12, note: 0.065, erase: 0.09,
-          mode: 0.1, conflict: 0.085, group: 0.2, win: 0.3,
-        }[kind];
-        notes.forEach((frequency, i) => {
-          [1, 2.76].forEach((partial, j) => {
-            const o = ctx.createOscillator(),
-              gain = ctx.createGain(),
-              start = ctx.currentTime + i * 0.085;
-            o.type = "sine";
-            o.frequency.setValueAtTime(frequency * partial * 1.04, start);
-            o.frequency.exponentialRampToValueAtTime(
-              frequency * partial,
-              start + 0.025,
-            );
-            const level =
-              (kind === "win" ? 0.045 : kind === "select" ? 0.012 : 0.035) *
-              (j ? 0.14 : 1);
-            gain.gain.setValueAtTime(0, start);
-            gain.gain.linearRampToValueAtTime(level, start + 0.003);
-            gain.gain.exponentialRampToValueAtTime(
-              0.0001,
-              start + duration / (j ? 2 : 1),
-            );
-            o.connect(gain);
-            gain.connect(ctx.destination);
-            active.add(o);
-            o.onended = () => {
-              active.delete(o);
-              o.disconnect();
-              gain.disconnect();
-            };
-            o.start(start);
-            o.stop(start + duration);
-          });
-        });
-      })
-      .catch(() => {});
-  } catch {
-    /* Sound is optional; gameplay must remain available. */
-  }
+    const ctx = context, cue = ++latestCue;
+    void activate(ctx).then(async () => {
+      // A suspended WebView may wake long after the gesture.
+      if (cue !== latestCue || document.hidden) return;
+      const sample = await load(ctx);
+      if (cue !== latestCue || document.hidden || active.size > 20 ||
+          performance.now() - now > (kind === "win" ? 350 : 150)) return;
+      const start = ctx.currentTime;
+      for (const [slot, speed, level, delay] of cues[kind]) {
+        const source = ctx.createBufferSource(), gain = ctx.createGain();
+        source.buffer = sample;
+        source.playbackRate.value = speed;
+        gain.gain.value = level;
+        source.connect(gain);
+        gain.connect(ctx.destination);
+        source.onended = () => {
+          active.delete(source);
+          source.disconnect();
+          gain.disconnect();
+        };
+        source.start(start + delay, slot * .16, .16);
+        active.add(source);
+      }
+    }).catch(() => {});
+  } catch { /* Sound is optional. */ }
 }

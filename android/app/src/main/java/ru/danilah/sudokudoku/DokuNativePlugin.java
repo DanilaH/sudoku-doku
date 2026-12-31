@@ -1,6 +1,10 @@
 package ru.danilah.sudokudoku;
 
+import android.os.Build;
+import android.os.SystemClock;
 import android.util.AtomicFile;
+import android.view.HapticFeedbackConstants;
+import android.view.View;
 import android.view.WindowManager;
 import com.getcapacitor.*;
 import com.getcapacitor.annotation.CapacitorPlugin;
@@ -12,6 +16,7 @@ import java.util.concurrent.Executors;
 @CapacitorPlugin(name="DokuNative")
 public class DokuNativePlugin extends Plugin {
  private final ExecutorService disk=Executors.newSingleThreadExecutor();
+ private final HapticPolicy haptics = new HapticPolicy();
  private AtomicFile save;
  private DokuAds ads;
  @Override public void load(){
@@ -29,6 +34,28 @@ public class DokuNativePlugin extends Plugin {
  @PluginMethod public void read(PluginCall call){runDisk(call,()->{try{JSObject result=new JSObject();if(!save.getBaseFile().exists()&&!new File(save.getBaseFile()+".bak").exists()){result.put("value",org.json.JSONObject.NULL);}else{result.put("value",new String(save.readFully(),StandardCharsets.UTF_8));}call.resolve(result);}catch(Exception e){call.reject("Не удалось прочитать сохранение",e);}});}
  @PluginMethod public void write(PluginCall call){String value=call.getString("value");if(value==null){call.reject("Missing value");return;}runDisk(call,()->{FileOutputStream stream=null;try{stream=save.startWrite();stream.write(value.getBytes(StandardCharsets.UTF_8));save.finishWrite(stream);call.resolve();}catch(Exception e){if(stream!=null)save.failWrite(stream);call.reject("Не удалось записать сохранение",e);}});}
  @PluginMethod public void keepAwake(PluginCall call){getActivity().runOnUiThread(()->{if(Boolean.TRUE.equals(call.getBoolean("enabled",false)))getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);else getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);call.resolve();});}
+ @PluginMethod public void haptic(PluginCall call) {
+  String kind = call.getString("kind");
+  long requested = SystemClock.elapsedRealtime();
+  getBridge().executeOnMainThread(() -> {
+   try {
+    View view = getBridge().getWebView();
+    if (view != null && view.isShown() && view.hasWindowFocus() &&
+        haptics.accept(kind, requested, SystemClock.elapsedRealtime())) {
+     int effect = HapticFeedbackConstants.KEYBOARD_TAP;
+     if (Build.VERSION.SDK_INT >= 30 && !"input".equals(kind)) {
+      effect = HapticFeedbackConstants.CONFIRM;
+     }
+     // The system and the view can decline this request. Do not force or retry it.
+     view.performHapticFeedback(effect);
+    }
+   } catch (RuntimeException | LinkageError ignored) {
+    // Haptics are optional, including on devices with vendor WebViews.
+   } finally {
+    call.resolve();
+   }
+  });
+ }
  @PluginMethod public void mark(PluginCall call) {
   MainActivity activity = (MainActivity) getActivity();
   String stage = call.getString("stage"), detail = call.getString("detail", "");
@@ -68,15 +95,18 @@ public class DokuNativePlugin extends Plugin {
  }
 
  @Override protected void handleOnPause() {
+  haptics.pause();
   if (ads != null) ads.pause();
   getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
  }
 
  @Override protected void handleOnResume() {
+  haptics.resume(SystemClock.elapsedRealtime());
   if (ads != null) ads.resume();
  }
 
  @Override protected void handleOnDestroy() {
+  haptics.pause();
   if (ads != null) ads.destroy();
   ads = null;
   disk.shutdown();

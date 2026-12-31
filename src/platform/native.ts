@@ -10,7 +10,9 @@ export interface BannerSlot {
   width: number;
   height: number;
 }
+type Haptic = 'input' | 'group' | 'win';
 export interface DokuNativePlugin {
+  haptic(o: { kind: Haptic }): Promise<void>;
   read(): Promise<{ value: string | null }>;
   write(o: { value: string }): Promise<void>;
   banner(o: BannerSlot): Promise<{ requiredHeight?: number }>;
@@ -23,3 +25,12 @@ export interface DokuNativePlugin {
 }
 export const Native = registerPlugin<DokuNativePlugin>('DokuNative');
 export const isAndroid = () => Capacitor.getPlatform() === 'android';
+
+export function playHaptic(kind: Haptic): void {
+  try {
+    if (!isAndroid() || document.hidden) return;
+    void Native.haptic({ kind }).catch(() => {});
+  } catch {
+    // An unavailable bridge must never interrupt input or saving.
+  }
+}

@@ -36,6 +36,7 @@ it("migrates v1 without losing moves, notes, results or custom settings", () => 
     theme: "dark",
     conflicts: true,
     sound: true,
+    haptics: true,
     autoCheck: false,
   });
   expect(s.daily).toEqual({});

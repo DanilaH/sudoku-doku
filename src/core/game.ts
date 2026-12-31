@@ -32,6 +32,7 @@ export interface Move {
   changes: CellChange[];
 }
 export interface Game {
+  firstGroupDone?: boolean;
   attempt?: Attempt;
   practiceStage?: number;
   help?: HelpHistory;
@@ -71,6 +72,7 @@ export interface Settings {
   conflicts: boolean;
   keepAwake: boolean;
   sound: boolean;
+  haptics: boolean;
   showTimer: boolean;
   showRemaining: boolean;
   largeDigits: boolean;
@@ -111,6 +113,7 @@ export const initialState = (): State => ({
     conflicts: true,
     keepAwake: false,
     sound: true,
+    haptics: true,
     showTimer: true,
     showRemaining: false,
     largeDigits: false,
@@ -204,6 +207,7 @@ export function input(g: Game, d: number, autoNotes = false): Game {
     n[c] ^= bit(d);
     return commit(g, e, n, "note");
   }
+  if (e[c] !== d && digitComplete(g, d)) return g;
   e[c] = e[c] === d ? 0 : d;
   n[c] = 0;
   if (autoNotes && e[c]) for (const p of peers[c]) n[p] &= ~bit(d);
@@ -350,7 +354,9 @@ export function validateState(value: unknown): State {
   }
   // Older players already had counters on the keypad. Preserve that layout.
   if (s.settings && s.settings.showRemaining === undefined) s.settings.showRemaining = true;
+  if (s.settings && s.settings.haptics === undefined) s.settings.haptics = true;
   const extra = [
+    "haptics",
     "showRemaining",
     "sound",
     "showTimer",
@@ -473,6 +479,7 @@ export function validateState(value: unknown): State {
         (Number.isInteger(g.selected) && g.selected >= 0 && g.selected < 81)
       ) ||
       typeof g.noteMode !== "boolean" ||
+      (g.firstGroupDone !== undefined && typeof g.firstGroupDone !== "boolean") ||
       typeof g.completed !== "boolean" ||
       typeof g.replay !== "boolean" ||
       !okNumber(g.activeMs) ||

@@ -94,6 +94,25 @@ html[data-theme="dark"] .game-page {
 .cell { font-size:24px; }
 .cell.entry { font-weight:600; }
 .cell.bad > span:not(.notes) { text-underline-offset:2px; }
+.cell.conflict-peer { background:var(--error-bg); }
+.cell:active:not(:disabled):not(.bad) { box-shadow:inset 0 0 0 2px var(--focus); }
+.cell > .erased-digit {
+  position:absolute;
+  top:0; right:0; bottom:0; left:0;
+  display:grid;
+  place-items:center;
+  pointer-events:none;
+  opacity:0;
+}
+.erased-digit::before { content:attr(data-digit); }
+.cell.history-changed::before {
+  content:"";
+  position:absolute;
+  top:2px; right:2px; bottom:2px; left:2px;
+  pointer-events:none;
+  box-shadow:inset 0 0 0 2px var(--focus);
+  border-radius:4px;
+}
 .cell:focus-visible { outline-offset:-3px; z-index:1; }
 .notes { padding:0; }
 .cell.selected .notes { color:var(--ink); font-weight:600; }
@@ -195,6 +214,20 @@ html[data-theme="dark"] .game-page {
 }
 .numpad .pencil[aria-pressed=true] { background:var(--note); color:var(--note-bg); }
 .numpad button[aria-pressed=true] small { color:inherit; }
+/* Old WebViews delay :active on touch. The pointer marker presses the key
+   immediately, without shrinking the hit area or committing input. */
+.numpad button[data-down]:not(:disabled),
+.numpad button:active:not(:disabled) {
+  transform:none;
+  transition-duration:0ms;
+  color:var(--on-accent);
+  background:var(--accent);
+  box-shadow:inset 0 3px 4px #06172d42;
+}
+.numpad .pencil[data-down]:not(:disabled),
+.numpad .pencil:active:not(:disabled) { color:var(--note-bg); background:var(--note); }
+.numpad button[data-down]:not(:disabled) small,
+.numpad button:active:not(:disabled) small { color:inherit; }
 .secondary-tools {
   display:flex;
   align-items:center;
@@ -221,10 +254,22 @@ html[data-theme="dark"] .game-page {
 .win-mark svg { stroke-width:2.5; }
 .result-caption { font-size:14px; color:var(--muted); margin:8px 0 18px; }
 .result .primary { font-weight:600; justify-content:center; }
+.result .primary svg { margin-left:8px; flex-shrink:0; }
 .result .text-button { padding:0 12px; margin-top:6px; }
 .result .month-reward { padding:8px; gap:4px; margin:0 0 10px; }
 .ad-slot { display:none; }
 @media (prefers-reduced-motion: no-preference) {
+  .board.board-arrive .given-digit { animation:veil-in 160ms ease-out; }
+  .cell > .erased-digit { animation:digit-out 115ms ease-in; }
+  @keyframes digit-out {
+    from { opacity:.85; transform:scale(1); }
+    to { opacity:0; transform:scale(.7); }
+  }
+  .cell.history-changed::before { animation:history-ring 200ms ease-out both; }
+  @keyframes history-ring {
+    0%, 40% { opacity:.9; }
+    to { opacity:0; }
+  }
   .board .cell.group-complete { animation:area-done 300ms ease-out; }
   @keyframes area-done {
     25%, 52% { background-color:var(--success-bg); color:var(--success); }

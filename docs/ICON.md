@@ -1,9 +1,15 @@
-# Shared Sudoku icon
+# Значок «Тетрадь»
 
-`public/icon.svg` and the Android adaptive foreground use the same grid and outlined DejaVu Sans digits. The selected cell uses #D5E8FA; ink uses #365F8B. Glyphs are centered using their visible bounds, with equal height and padding. No font is required at runtime.
+Исходник для веб-версии, Android и RuStore находится в `public/icon.svg`. Цифры 1, 9 и 2 переведены в кривые из Golos Text. О лицензии шрифта см. `public/Golos-Text-OFL.txt`.
 
-The adaptive foreground stays in the central 50 × 50 units of a 108 × 108 canvas, keeping the entire grid inside a 72-unit circular launcher mask. Store and web artwork is scaled up separately to occupy 69.4% of its canvas.
+После изменения рисунка запустите из корня проекта с установленными зависимостями и браузером Playwright
 
-Regenerate vector assets with `python3 tools/generate-icon.py` (requires fontTools and DejaVu Sans). Render the store PNG with `PLAYWRIGHT_EXECUTABLE=/path/to/chromium node tools/render-icon.mjs OUTPUT_DIR`. Store screenshot generation also reads the shared SVG.
+```sh
+node tools/render-icon.mjs reports/icon --android
+```
 
-Check 512, 128, 64 and 48 px output and rounded/square crops after any artwork changes. Release 0.15 updates the launcher and bundled web icon; no game state or gameplay changes.
+Для системного Chromium задайте переменную `PLAYWRIGHT_EXECUTABLE`. Без `--android` команда оставляет исходники приложения без изменений.
+
+- Для RuStore нужен непрозрачный `reports/icon/sudoku-icon-512.png` без заранее скруглённых углов.
+- В `android/app/src/main/res/drawable-xxxhdpi` лежат два слоя адаптивной иконки. На холсте 108 dp видимая область занимает 72 dp. Градиент продолжается до краёв. Оба варианта значка в манифесте и системная заставка используют эти слои.
+- `reports/icon/sudoku-icon-preview.png` показывает результат с кругом и скруглённым квадратом, включая размеры 64, 48 и 32 пикселя. Проверьте, что цифры видны и рисунок соответствует иконке в магазине.

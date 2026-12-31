@@ -52,14 +52,20 @@ final class DokuStartup extends WebViewListener {
   }
 
 
+  // Android 10's original WebView 74 can leave layers from the previous
+  // screen over a fully interactive board. Only this combination needs
+  // software rasterization. Newer providers keep hardware acceleration.
+  boolean needsSoftwareLayer() {
+    return Build.VERSION.SDK_INT == 29 && version.startsWith("74.");
+  }
+
   @SuppressWarnings("deprecation")
+  @android.annotation.SuppressLint("WebViewApiAvailability") // minSdk 26 exposes this API.
   void start(Context context) {
     try {
-      if (Build.VERSION.SDK_INT >= 26) {
-        PackageInfo pkg = WebView.getCurrentWebViewPackage();
-        if (pkg != null && pkg.versionName != null && pkg.versionName.matches("[0-9.]{1,40}"))
-          version = pkg.versionName;
-      }
+      PackageInfo pkg = WebView.getCurrentWebViewPackage();
+      if (pkg != null && pkg.versionName != null && pkg.versionName.matches("[0-9.]{1,40}"))
+        version = pkg.versionName;
     } catch (RuntimeException | LinkageError ignored) { /* Provider may be missing. */ }
     try {
       String name = Build.VERSION.SDK_INT >= 30
@@ -181,6 +187,7 @@ final class DokuStartup extends WebViewListener {
       data.put("install_store", installer);
       data.put("android_api", Build.VERSION.SDK_INT);
       data.put("webview_version", version);
+      data.put("render_mode", needsSoftwareLayer() ? "software" : "default");
       data.put("webview_major", version.split("\\.")[0]);
       data.put("page_visible", visible);
       data.put("uuid_api", uuidApi);

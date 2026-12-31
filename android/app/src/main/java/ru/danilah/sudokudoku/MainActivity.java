@@ -23,7 +23,11 @@ public class MainActivity extends BridgeActivity {
             startup.fail("bridge_init");
             throw failure;
         }
-        if (getBridge() == null) startup.fail("webview_missing");
+        if (getBridge() == null) {
+            startup.fail("webview_missing");
+        } else if (startup.needsSoftwareLayer()) {
+            getBridge().getWebView().setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        }
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         View content = findViewById(android.R.id.content);
         ViewCompat.setOnApplyWindowInsetsListener(content, (view, windowInsets) -> {

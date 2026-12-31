@@ -21,6 +21,9 @@ public class OfflineGameTest {
   return null;
  }
  private void screenshot(String name)throws Exception{
+  screenshot(name, null);
+ }
+ private void screenshot(String name, ActivityScenario<MainActivity> board)throws Exception{
   // WebView DOM changes precede the emulator compositor; wait for the displayed frame.
   InstrumentationRegistry.getInstrumentation().waitForIdleSync();
   Thread.sleep(2000);
@@ -34,7 +37,34 @@ public class OfflineGameTest {
   assertTrue(folder.isDirectory() || folder.mkdirs());
   File path = new File(folder, name);
   try(java.io.FileOutputStream out=new java.io.FileOutputStream(path)){assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out));}
-  bitmap.recycle();
+  try {
+   if (board != null) verifyPaintedDigits(board, bitmap);
+  } finally { bitmap.recycle(); }
+ }
+ // A live DOM alone cannot detect missing tiles on legacy Android renderers.
+ // Sample the inner 70% of each given cell, excluding grid lines and borders.
+ private void verifyPaintedDigits(ActivityScenario<MainActivity> s, android.graphics.Bitmap image)throws Exception {
+  String raw = evaluate(s, "JSON.stringify([innerWidth,Array.from(document.querySelectorAll('.board .cell.given'),c=>{const r=c.getBoundingClientRect();return [r.left,r.top,r.width,r.height]})])");
+  org.json.JSONArray layout = new org.json.JSONArray((String)new org.json.JSONTokener(raw).nextValue());
+  org.json.JSONArray cells = layout.getJSONArray(1);
+  int[] origin = new int[2], width = new int[1];
+  s.onActivity(a -> { webView(a).getLocationOnScreen(origin); width[0] = webView(a).getWidth(); });
+  double scale = width[0] / layout.getDouble(0);
+  assertTrue("No givens on board", cells.length() > 0);
+  for (int i = 0; i < cells.length(); i++) {
+   org.json.JSONArray r = cells.getJSONArray(i);
+   int lightest = 0, darkest = 255;
+   for (int x = 15; x <= 85; x += 2) {
+    for (int y = 15; y <= 85; y += 2) {
+     int px = origin[0] + (int)((r.getDouble(0) + r.getDouble(2) * x / 100) * scale);
+     int py = origin[1] + (int)((r.getDouble(1) + r.getDouble(3) * y / 100) * scale);
+     int light = android.graphics.Color.green(image.getPixel(px, py));
+     lightest = Math.max(lightest, light);
+     darkest = Math.min(darkest, light);
+    }
+   }
+   assertTrue("Blank given #" + i + " of " + cells.length(), lightest - darkest > 65);
+  }
  }
  private String evaluate(ActivityScenario<MainActivity> scenario,String js)throws Exception{
   CountDownLatch latch=new CountDownLatch(1);AtomicReference<String> result=new AtomicReference<>();
@@ -103,7 +133,7 @@ public class OfflineGameTest {
    waitFor(s,"!!document.querySelector('.difficulty-list button')");
    evaluate(s,"document.querySelector('.difficulty-list button').click()");
    waitFor(s,"!!document.querySelector('.board') && !document.querySelector('.cell').disabled");
-   screenshot("android-board.png");
+   screenshot("android-board.png", s);
    String c=evaluate(s,"Array.from(document.querySelectorAll('.cell')).findIndex(c=>!c.innerText.trim())");cell=Integer.parseInt(c);
    assertEquals("true",evaluate(s,"(()=>{const r=document.querySelector('.board').getBoundingClientRect();return r.width>0 && Math.abs(r.width-r.height)<=1})()"));
    tap(s,"[data-cell=\""+cell+"\"]");
@@ -134,7 +164,7 @@ public class OfflineGameTest {
    waitFor(s,"!!document.querySelector('.board') && !document.querySelector('.cell').disabled");
    evaluate(s,"Array.from(document.querySelectorAll('.secondary-tools button')).find(b=>b.innerText==='Повтор').click()");
    waitFor(s,"document.querySelector('.cell.selected').innerText==='3' && document.querySelector('.save-status').innerText==='Сохранено'");
-   screenshot("android-restored.png");
+   screenshot("android-restored.png", s);
   }
  }
 
@@ -143,7 +173,7 @@ public class OfflineGameTest {
    waitFor(s, "!!document.querySelector('.daily-panel .primary')");
    tap(s, ".daily-panel .primary");
    waitFor(s, "document.querySelectorAll('.board .cell').length === 81 && !!document.querySelector('.cell.entry:not(:disabled)')");
-   screenshot("android-daily.png");
+   screenshot("android-daily.png", s);
   }
  }
 

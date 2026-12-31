@@ -2,10 +2,9 @@ import {test,expect} from '@playwright/test';
 test('compact mobile menu fits safe areas; touch settings are quiet',async({browser})=>{
  const context=await browser.newContext({viewport:{width:360,height:640},isMobile:true,hasTouch:true,reducedMotion:'reduce'});const page=await context.newPage();await page.goto('/');
  for(const saved of [false,true]){
-  if(saved){await page.getByRole('button',{name:'Новая игра'}).click();await page.getByRole('button',{name:'Лёгкий',exact:true}).click();await page.getByRole('button',{name:'На главную',exact:true}).click()}
+  if(saved){await page.getByRole('button',{name:'Начать лёгкую партию'}).click();await page.getByRole('button',{name:'На главную',exact:true}).click()}
   await page.addStyleTag({content:'.page-home {padding-top:32px;padding-bottom:36px}'});
   await expect(page.getByRole('button',{name:'Как играть',exact:true})).toBeInViewport();
-  await page.screenshot({path:`artifacts/compact-06-${saved}.png`,fullPage:true});
   expect(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight)).toBe(true);
   await page.screenshot({path:`artifacts/compact-06-${saved}.png`,fullPage:true});
  }
@@ -19,7 +18,7 @@ test('date rolls over without interrupting a session',async({page})=>{
 });
 test('daily victory offers the next unlocked date directly',async({page})=>{
  await page.setViewportSize({width:844,height:390});
- await page.clock.install({time:new Date('2026-10-20T12:00:00')});await page.goto('/');await page.getByRole('button',{name:'Новая игра'}).waitFor();
+ await page.clock.install({time:new Date('2026-10-20T12:00:00')});await page.goto('/');await page.getByRole('button',{name:'Начать лёгкую партию'}).waitFor();
  const {initialState,newGame,withGame}=await import('../../src/core/game');
  const {readFileSync}=await import('node:fs');const p=JSON.parse(readFileSync('bank/daily-v2.jsonl','utf8').split('\n')[0]);
  const g={...newGame(p,false,'test-daily-victory'),dailyDate:'2026-10-19'},cell=g.givens.indexOf(0);g.entries=g.givens.map((d,i)=>d||i===cell?0:g.solution[i]);const state=withGame(initialState(),g);

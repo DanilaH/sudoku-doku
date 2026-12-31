@@ -27,7 +27,7 @@ import {
   type Game,
   type State,
 } from "./core/game";
-import { ActiveClock } from "./core/time";
+import { ActiveClock, formatTime } from "./core/time";
 import { adEligibility, impression } from "./core/ads";
 import { SaveQueue } from "./platform/storage";
 import {
@@ -36,9 +36,9 @@ import {
   nativeLifecycle,
 } from "./platform";
 import { Native, isAndroid } from "./platform/native";
-import { DAILY_START, DAILY_END, dailyPuzzle, nextDaily, openDaily } from "./core/daily";
+import { DAILY_START, DAILY_END, nextDaily, openDaily } from "./core/daily";
 import { playSound, stopSound } from "./platform/sound";
-import { Trophy, Trophies } from "./components/Trophies";
+import { Trophies } from "./components/Trophies";
 import { monthProgress } from "./core/trophies";
 import { Calendar, Tutorial } from "./components/Extras";
 import { bankProgress } from "./core/progress";
@@ -53,19 +53,15 @@ import { applyGuide, eraseMistake } from "./core/applyGuide";
 import { followUp, manualEntry, readFrame, resumeFrame } from "./core/help";
 import { gameInfo, guideEvent } from "./guideEvents";
 import { GuidePanel, guideCell, type OpenGuide } from "./components/GuidePanel";
+import { Home, HomeIcon } from "./components/Home";
 import "./style.css";
+import "./home.css";
 import "./play.css";
 import "./guide.css";
 const labels: Record<Difficulty, string> = {
   EASY: "Лёгкий",
   MEDIUM: "Средний",
   HARD: "Сложный",
-};
-const time = (ms: number) => {
-  const t = Math.floor(ms / 1000);
-  return `${Math.floor(t / 60)
-    .toString()
-    .padStart(2, "0")}:${(t % 60).toString().padStart(2, "0")}`;
 };
 type Page =
   | "home"
@@ -83,7 +79,6 @@ type Modal =
   | null;
 function Glyph({ name }: { name: string }) {
   const paths: Record<string, ReactNode> = {
-    calendar: <path d="M4 6h16v15H4zM8 3v6M16 3v6M4 11h16M8 15h2M14 15h2" />,
     back: <path d="m14 5-7 7 7 7" />,
     pause: (
       <>
@@ -785,14 +780,10 @@ export default function Doku() {
   function eraseSelected(g: Game) {
     return g.selected !== null && wrong.includes(g.selected) ? eraseMistake(g) : erase(g);
   }
-  const progress = bankProgress(puzzles,state.results), reward = monthProgress(state.daily,today.slice(0,7));
-  const earnedYear = Array.from({length:12},(_,i)=>`${today.slice(0,4)}-${String(i+1).padStart(2,"0")}`).filter(m=>monthProgress(state.daily,m).tier>0).length;
-  const archivedGame = Object.values(state.daily).filter(g => !g.completed && g.dailyDate !== today).sort((a,b)=>(b.updatedAt??0)-(a.updatedAt??0))[0];
   const followingDay = game?.dailyDate ? nextDaily(state,game.dailyDate,today) : null;
   const onlyActiveLeft = modal?.kind === "new" && modal.replay && state.normal &&
     !state.normal.completed && state.normal.difficulty === modal.level &&
     !state.results.some(r => !r.dailyDate && r.puzzleId === state.normal!.puzzleId);
-  const dailyAvailable = today >= DAILY_START && today <= DAILY_END;
   if (!loaded)
     return (
       <main className="boot">
@@ -822,6 +813,12 @@ export default function Doku() {
       className={`app page-${page} ${page === "play" ? "game-page" : ""} ${platform.adsAvailable ? "monetized" : ""} ${state.settings.largeDigits ? "large-digits" : ""}`}
     >
       <header className="top">
+        {page === "home" && (
+          <button className="home-profile" aria-label="Профиль" onClick={() => setPage("profile")}>
+            <HomeIcon name="profile" />
+            <span>{state.profile?.name || "Профиль"}</span>
+          </button>
+        )}
         <button
           className="icon-button"
           onClick={page === "home" ? showSettings : activeGuide || checking ? () => setPage("home") : back}
@@ -845,12 +842,11 @@ export default function Doku() {
             </strong>
             <div className="clock">
               {state.settings.showTimer && (
-                <span aria-label="Активное время">{time(completed ? game.activeMs : clockMs)}</span>
+                <span aria-label="Активное время">{formatTime(completed ? game.activeMs : clockMs)}</span>
               )}
             </div>
           </div>
         ) : <span className="wordmark">Судоку</span>}
-        {page === "home" && <button className="home-profile" aria-label="Профиль" onClick={()=>setPage("profile")}>{state.profile?.name || "Профиль"}</button>}
         <span className="save-status" role="status" aria-live="off">
           {saving ? "Сохраняем…" : "Сохранено"}
         </span>
@@ -903,46 +899,12 @@ export default function Doku() {
           className={`screen-content ${page === "home" ? "screen-back" : ""}`}
         >
           {page === "home" && (
-            <section className="home">
-
-              <div className="home-columns">
-                <section className="session-card new-game">
-                  {state.normal && !state.normal.completed ? <>
-                    <div className="saved-overview">
-                      <BoardPreview game={state.normal} />
-                      <div><span className="eyebrow">ВАША ПАРТИЯ</span>
-                        <h2>{labels[state.normal.difficulty]} уровень</h2>
-                        <span>{time(state.normal.activeMs)}</span>
-                        <p className="preview-caption">Сохранённое поле</p>
-                      </div>
-                    </div>
-
-                    <button className="primary continue" disabled={Boolean(failure)} onClick={() => resume(state.normal!)}>Продолжить партию <span>→</span></button>
-                    <button className="primary secondary" disabled={Boolean(failure)} onClick={() => setModal({kind:"difficulty"})}>Новая игра</button>
-                  </> : <>
-                    <h2 className="new-session-title">Обычные задачи</h2>
-                    <button className="primary" disabled={Boolean(failure)} onClick={() => setModal({kind:"difficulty"})}>Новая игра <span>→</span></button>
-
-                  </>}
-                  <div className="bank-progress"><span>Решено {progress.solved} из {progress.total}</span><progress value={progress.solved} max={progress.total} aria-label="Прогресс обычных задач" /></div>
-                </section>
-                <section className="daily-panel">
-                  <div className="daily-heading"><div><h2>Задача дня</h2><p>{new Date(today+"T12:00:00").toLocaleDateString("ru",{day:"numeric",month:"long"})}{dailyAvailable ? ` · ${labels[(state.daily[today] ?? dailyPuzzle(today)).difficulty]}` : ""}</p></div><button className="calendar-link" onClick={() => {setPage("daily");}}><Glyph name="calendar" />Календарь</button></div>
-                  <button className="primary secondary" disabled={!dailyAvailable} onClick={() => daily(today)}>{!dailyAvailable ? "Нужен новый банк задач" : state.daily[today]?.completed ? "Решено ✓" : state.daily[today] ? "Продолжить задачу дня" : "Играть сегодня"}</button>
-                  {archivedGame && <button className="archive-resume" disabled={Boolean(failure)} onClick={() => resume(archivedGame)}>Продолжить {archivedGame.dailyDate!.split('-').reverse().join('.')} →</button>}
-                  <button className="home-medal" onClick={showTrophies}>
-                    <Trophy tier={reward.tier} month={Number(today.slice(5,7))} />
-                    <span><strong>{reward.tier===3 ? "Золото получено" : `До ${["бронзы","серебра","золота"][reward.tier]}: ${reward.target-reward.solved} задач`}</strong><small>Медали за {today.slice(0,4)} год: {earnedYear}/12</small></span>
-                  </button>
-                </section>
-              </div>
-              <nav className="home-links">
-                <button onClick={showTutorial}>Как играть</button>
-                <button onClick={() => setPage("stats")}>Статистика</button>
-                <button onClick={showTrophies}>Трофеи</button>
-
-              </nav>
-            </section>
+            <Home
+              state={state} today={today} disabled={Boolean(failure)}
+              start={requestNew} resume={resume} choose={() => setModal({ kind: "difficulty" })}
+              daily={() => daily(today)} calendar={() => setPage("daily")}
+              tutorial={showTutorial} stats={() => setPage("stats")} trophies={showTrophies}
+            />
           )}
 
           {page === "play" && game && (
@@ -1530,8 +1492,4 @@ function ModalView({
       </div>
     </div>
   );
-}
-function BoardPreview({game}: {game?: Game}) {
-  const cells = game ? board(game) : Array.from(puzzles[0].givens, Number);
-  return <div className="board-preview" aria-hidden="true">{Array.from(cells).map((digit, i) => <span key={i} className={`${i%9===2 || i%9===5 ? "block-right" : ""} ${Math.floor(i/9)===2 || Math.floor(i/9)===5 ? "block-bottom" : ""}`}>{digit || ""}</span>)}</div>;
 }

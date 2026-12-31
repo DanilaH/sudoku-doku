@@ -3,7 +3,6 @@ import { test, expect, type Page } from "@playwright/test";
 async function start(page: Page) {
   await page.goto("/");
   await page.locator(".new-game .primary").click();
-  await page.locator(".difficulty-list button").first().click();
 }
 const ask = (page: Page) => page.getByRole("button", { name: "Подсказка", exact: true }).click();
 const number = (page: Page, d: number) => page.locator(`[aria-label="Ввести ${d}"]`).click();
@@ -43,7 +42,7 @@ test("replace rather than restart, explain a choice, undo an automated move", as
   await start(page);
   for (const blanks of [42, 44]) {
     await page.locator(".top button").first().click();
-    await page.locator(".new-game .primary.secondary").click();
+    await page.locator(".new-game .choose-difficulty").click();
     await page.locator(".difficulty-list button").first().click();
     await page.getByRole("button", { name: "Заменить и начать" }).click();
     await expect(page.locator(".cell.entry")).toHaveCount(blanks);

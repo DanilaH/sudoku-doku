@@ -21,7 +21,6 @@ test('first board, trusted selection and saved input are distinct across resumes
   await expect.poll(events).toContain('ready:home_fresh');
   expect(await events()).not.toContain('board');
   await page.locator('.new-game .primary').click();
-  await page.locator('.difficulty-list button').first().click();
   await expect.poll(events).toContain('board');
   const first = firstEasy.givens.indexOf('0');
   const second = firstEasy.givens.indexOf('0', first + 1);
@@ -53,7 +52,7 @@ test('first board, trusted selection and saved input are distinct across resumes
 test('direct daily launch does not depend on a normal game', async ({page}) => {
   const events = await trace(page);
   await page.goto('/');
-  await page.locator('.daily-panel .primary').click();
+  await page.locator('.daily-panel .daily-action').click();
   await expect.poll(events).toContain('board');
   expect(await events()).toContain('request:daily');
 });

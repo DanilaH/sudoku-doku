@@ -118,7 +118,7 @@ public class OfflineGameTest {
    evaluate(s,"document.querySelector('.calendar-link').click()");
    waitFor(s,"!!document.querySelector('.page-daily')");Thread.sleep(250);screenshot("store-calendar.png");
    evaluate(s,"document.querySelector('.top button').click()");waitFor(s,"!!document.querySelector('.new-game')");
-   evaluate(s,"document.querySelector('.home-medal').click()");
+   evaluate(s,"document.querySelector('.home-links button:last-child').click()");
    waitFor(s,"!!document.querySelector('.trophy-grid')");Thread.sleep(250);screenshot("store-trophies.png");
    evaluate(s,"document.querySelector('.top button').click()");waitFor(s,"!!document.querySelector('.new-game')");
    evaluate(s,"Array.from(document.querySelectorAll('.home-links button')).find(b=>b.innerText==='Статистика').click()");
@@ -129,7 +129,7 @@ public class OfflineGameTest {
    screenshot("store-profile.png");
    evaluate(s,"document.querySelector('.top button').click()");waitFor(s,"!!document.querySelector('.new-game')");
 
-   evaluate(s,"document.querySelector('.new-game .primary').click()");
+   evaluate(s,"document.querySelector('.new-game .choose-difficulty').click()");
    waitFor(s,"!!document.querySelector('.difficulty-list button')");
    evaluate(s,"document.querySelector('.difficulty-list button').click()");
    waitFor(s,"!!document.querySelector('.board') && !document.querySelector('.cell').disabled");
@@ -151,7 +151,10 @@ public class OfflineGameTest {
    screenshot("android-pause.png");
   }
   try(ActivityScenario<MainActivity>s=ActivityScenario.launch(MainActivity.class)){
-   waitFor(s,"!!document.querySelector('.continue')");evaluate(s,"document.querySelector('.continue').click()");
+   waitFor(s,"!!document.querySelector('.continue')");
+   assertEquals("true",evaluate(s,"document.querySelectorAll('.board-preview span').length===81 && document.querySelector('.saved-overview').innerText.includes('Осталось 37 клеток')"));
+   screenshot("android-continue.png");
+   evaluate(s,"document.querySelector('.continue').click()");
    waitFor(s,"!!document.querySelector('.board')");
    assertEquals("\"3\"",evaluate(s,"document.querySelector('[data-cell=\""+cell+"\"]').innerText"));
    evaluate(s,"Array.from(document.querySelectorAll('.tools button')).find(b=>b.innerText==='Отмена').click()");
@@ -170,8 +173,8 @@ public class OfflineGameTest {
 
  @Test public void dailyLaunchOffline() throws Exception {
   try (ActivityScenario<MainActivity> s = ActivityScenario.launch(MainActivity.class)) {
-   waitFor(s, "!!document.querySelector('.daily-panel .primary')");
-   tap(s, ".daily-panel .primary");
+   waitFor(s, "!!document.querySelector('.daily-panel .daily-action')");
+   tap(s, ".daily-panel .daily-action");
    waitFor(s, "document.querySelectorAll('.board .cell').length === 81 && !!document.querySelector('.cell.entry:not(:disabled)')");
    screenshot("android-daily.png", s);
   }
@@ -183,9 +186,7 @@ public class OfflineGameTest {
   new AtomicFile(new File(context.getFilesDir(), "sudoku-v1.json")).delete();
   try (ActivityScenario<MainActivity> s = ActivityScenario.launch(MainActivity.class)) {
    waitFor(s, "!!document.querySelector('.new-game .primary')");
-   evaluate(s, "document.querySelector('.new-game .primary').click()");
-   waitFor(s, "!!document.querySelector('.difficulty-list button')");
-   evaluate(s, "document.querySelector('.difficulty-list button').click()");
+   tap(s, ".new-game .primary");
    waitFor(s, "document.querySelectorAll('.cell.entry').length === 38 && !!document.querySelector('.tools button:last-child:not(:disabled)')");
    tap(s, ".tools button:last-child");
    waitFor(s, "document.querySelectorAll('.guide-area').length === 9 && !document.querySelector('.guide-focus')");

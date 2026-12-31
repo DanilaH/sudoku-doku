@@ -6,7 +6,7 @@ test("digit-first notes, settings return, error scheme and daily isolation", asy
   const failures: string[] = [];
   page.on("pageerror", (e) => failures.push(e.message));
   await page.goto("/");
-  await page.getByRole("button", { name: "Новая игра" }).click();await page.getByRole("button", {name:"Лёгкий",exact:true}).click();
+  await page.getByRole("button", { name: "Начать лёгкую партию" }).click();
   const c = puzzle.givens.indexOf("0");
   await page.getByLabel("Режим ввода", { exact: true }).click();
   await page
@@ -93,7 +93,7 @@ test("tutorial is interactive, skippable and replayable without a game", async (
     page.getByRole("button", { name: "Учебная пустая клетка" }),
   ).toHaveText("3");
   await page.getByRole("button", { name: "Пропустить обучение" }).click();
-  await expect(page.getByRole("button", { name: "Новая игра" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Начать лёгкую партию" })).toBeVisible();
   await page.getByRole("button", { name: "Как играть", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Правило девяти" }),

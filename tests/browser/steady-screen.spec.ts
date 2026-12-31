@@ -8,8 +8,7 @@ const cell = (page: Page, index: number) => page.locator(`[data-cell="${index}"]
 const key = (page: Page, digit: string) => button(page, `Ввести ${digit}`);
 
 async function start(page: Page) {
-  await page.getByRole("button", { name: "Новая игра" }).tap();
-  await button(page, "Лёгкий").tap();
+  await page.getByRole("button", { name: "Начать лёгкую партию" }).tap();
 }
 
 for (const viewport of [{ width: 360, height: 640 }, { width: 390, height: 844 }]) {
@@ -105,6 +104,14 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 390, height: 844 }
       await expect(board.locator(".cell")).toHaveText([...firstEasy.solution]);
       expect(await board.boundingBox()).toEqual(initialBox);
       await expect(page.locator(".game-page")).not.toContainText(/\d+:\d{2}/);
+      await page.locator(".result .text-button").tap();
+      await expect(page.locator(".opening")).toContainText("Лёгкий уровень");
+      await button(page, "Следующая задача").tap();
+      await expect(page.locator(".game-heading")).toContainText("Лёгкий");
+      await expect(page.locator(".board .cell.entry").first()).toBeEnabled();
+      expect(await page.locator(".board .cell").allTextContents()).not.toEqual(
+        [...firstEasy.givens].map(n => n === "0" ? "" : n)
+      );
     });
   });
 }

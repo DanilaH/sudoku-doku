@@ -81,6 +81,11 @@ jobs:
             grep -q 'OK (1 test)' artifacts/android-daily-test.log
             adb logcat -d -s DokuStartup:I > artifacts/startup.log
             python3 tools/check-startup.py artifacts/startup.log
+            adb logcat -c
+            adb shell am instrument -w -e class ru.danilah.sudokudoku.OfflineGameTest#guidedPracticeOffline ru.danilah.sudokudoku.debug.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/android-guidance-test.log
+            grep -q 'OK (1 test)' artifacts/android-guidance-test.log
+            adb logcat -d -v raw -s DokuGuidance:I > artifacts/guidance.log
+            python3 -c 'from pathlib import Path; assert [l for l in Path("artifacts/guidance.log").read_text().splitlines() if l.startswith("hint_")] == "hint_requested hint_explained hint_manual_target hint_manual_next hint_requested hint_answer_shown hint_applied".split()'
             mkdir -p artifacts/android-screenshots
             adb exec-out run-as ru.danilah.sudokudoku.debug tar -C files/screenshots -cf - . | tar -xf - -C artifacts/android-screenshots
             test -s artifacts/android-screenshots/android-restored.png

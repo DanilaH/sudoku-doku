@@ -41,7 +41,7 @@ export async function encodeProfile(state:State){
  for(const r of s.results)if(activity[r.gameId]?.ms===r.activeMs)delete activity[r.gameId];
  for(const g of [s.normal,...Object.values(s.daily)])if(g&&activity[g.id]?.ms===g.activeMs)delete activity[g.id];
  const resultIndex=new Map(s.results.map((r,i)=>[r.gameId,i]));
- const pack=(g:Game|null)=>g?.completed&&catalog.has(g.puzzleId)?{done:resultIndex.get(g.id)}:g;
+ const pack=(g:Game|null)=>g?.completed&&!g.practiceStage&&catalog.get(g.puzzleId)?.givens===g.givens.join("")?{done:resultIndex.get(g.id)}:g;
  const payload={codec:1,state:{...s,current:undefined,normal:undefined,daily:undefined,results:undefined,activity},
   results:s.results.map(r=>[r.dailyDate&&r.gameId===`daily-v2-${r.dailyDate}`?null:r.gameId,shortIds.get(r.puzzleId)??r.puzzleId,r.difficulty,r.activeMs,r.hints,r.completedAt,r.replay?1:0,r.dailyDate?Math.floor(Date.parse(r.dailyDate)/86400000):null]),
   normal:pack(s.normal),daily:Object.entries(s.daily).map(([date,g])=>[Math.floor(Date.parse(date)/86400000),pack(g)]),current:s.current?(s.current.dailyDate??'normal'):null};

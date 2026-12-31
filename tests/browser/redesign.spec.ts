@@ -72,11 +72,14 @@ test("all redesigned screens, dark notes and compact controls remain usable", as
   });
   await page.getByRole("button", { name: "Продолжить", exact: true }).click();
   await page.getByRole("button", { name: "Подсказка", exact: true }).click();
+  const guide = page.locator(".guide-panel");
+  await expect(guide).toBeInViewport();
   await page.screenshot({
     path: "artifacts/redesign-hint-dark.png",
     fullPage: true,
   });
-  await page.getByRole("button", { name: "Закрыть диалог" }).click();
+  await guide.getByRole("button", { name: "Закрыть подсказку" }).click();
+  await expect(guide).toBeHidden();
   await page.getByRole("button", { name: "На главную", exact: true }).click();
   await page.waitForTimeout(200);
   await page.screenshot({

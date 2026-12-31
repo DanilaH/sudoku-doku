@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { firstEasy } from './first-easy';
 
 async function trace(page: Page) {
   await page.addInitScript(() => {
@@ -22,20 +23,22 @@ test('first board, trusted selection and saved input are distinct across resumes
   await page.locator('.new-game .primary').click();
   await page.locator('.difficulty-list button').first().click();
   await expect.poll(events).toContain('board');
-  await page.locator('[data-cell="0"]').click();
+  const first = firstEasy.givens.indexOf('0');
+  const second = firstEasy.givens.indexOf('0', first + 1);
+  await page.locator(`[data-cell="${first}"]`).click();
   await expect.poll(events).toContain('tap');
   await page.locator('.tools button').nth(2).click();
   await page.locator('[aria-label="Ввести 3"]').click();
   await expect(page.locator('.note-present').first()).toBeVisible();
   expect(await events()).not.toContain('finish');
   await page.locator('.tools button').nth(2).click();
-  await page.locator('[aria-label="Ввести 6"]').click();
+  await page.locator(`[aria-label="Ввести ${firstEasy.solution[first]}"]`).click();
   await expect.poll(events).toContain('move:correct');
   await page.locator('.top button').first().click();
   await page.locator('.continue').click();
-  await page.locator('[data-cell="1"]').click();
+  await page.locator(`[data-cell="${second}"]`).click();
   await page.locator('[aria-label="Ввести 3"]').click();
-  await expect(page.locator('[data-cell="1"]')).toHaveText('3');
+  await expect(page.locator(`[data-cell="${second}"]`)).toHaveText('3');
   expect(await events()).toEqual([
     'phase:modules', 'phase:platform', 'phase:storage', 'phase:content', 'phase:render',
     'ready:home_fresh', 'request:normal', 'board', 'tap', 'move:correct', 'finish',

@@ -1,10 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { readFileSync } from "node:fs";
-const puzzle = readFileSync("bank/puzzles-v1.jsonl", "utf8")
-  .trim()
-  .split("\n")
-  .map((line) => JSON.parse(line))
-  .find((p) => p.difficulty === "EASY");
+import { firstEasy as puzzle } from "./first-easy";
 test("digit-first notes, settings return, error scheme and daily isolation", async ({
   page,
 }) => {
@@ -47,9 +42,15 @@ test("digit-first notes, settings return, error scheme and daily isolation", asy
   if ((await key.getAttribute("aria-pressed")) !== "true") await key.click();
   await page.locator(`[data-cell="${c}"]`).click();
   await expect(page.locator(`[data-cell="${c}"]`)).toHaveText(String(wrong));
+  await page.getByLabel("Режим ввода", { exact: true }).click();
+  await page.getByRole("button", { name: "Клетка → цифра", exact: true }).click();
   await page.getByRole("button", { name: "Подсказка", exact: true }).click();
-  await expect(page.getByText("Сначала исправим ввод.")).toBeVisible();
-  await page.locator(".error-grid button.bad").first().click();
+  await expect(page.locator('.guide-panel[data-technique="error"]')).toBeVisible();
+  const error = page.locator(".board .guide-error");
+  await expect(error).toHaveAttribute("data-cell", String(c));
+  await error.click();
+  await expect(page.locator(`[data-cell="${c}"]`)).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(`[data-cell="${c}"]`)).toHaveText(String(wrong));
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.screenshot({
     path: "artifacts/polish-dark-large.png",

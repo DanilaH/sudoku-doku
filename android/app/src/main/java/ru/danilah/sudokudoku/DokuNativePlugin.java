@@ -42,6 +42,9 @@ public class DokuNativePlugin extends Plugin {
  }
  @PluginMethod public void event(PluginCall call) {
   String name = call.getString("name", "event");
+  // QA verifies that the real bridge receives the ordered steps, without logging parameters.
+  if (BuildConfig.DEBUG && name != null && name.matches("hint_(requested|explained|answer_shown|applied|manual_target|manual_next)"))
+   android.util.Log.i("DokuGuidance", name);
   if (name != null && !name.startsWith("boot_"))
    DokuAnalytics.report(name, call.getString("params", "{}"));
   call.resolve();

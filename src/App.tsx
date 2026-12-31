@@ -8,9 +8,7 @@ import {
   levels,
   units,
   digits,
-  explanation,
   type Difficulty,
-  type Hint,
 } from "./core/engine";
 import {
   initialState,
@@ -20,8 +18,6 @@ import {
   digitComplete,
   erase,
   travel,
-  applyHint,
-  gameHint,
   board,
   errors,
   conflicts,
@@ -52,18 +48,17 @@ import {platform} from './platform/adapter';
 import {ProfileStorage,fetchProfile,pushProfile} from './platform/accounts';
 import {mergeProfiles} from './core/profile';
 import {Profile} from './components/Profile';
+import { guidance, type Guide } from "./core/guidance";
+import { applyGuide } from "./core/applyGuide";
+import { followUp, manualEntry, readFrame, resumeFrame } from "./core/help";
+import { gameInfo, guideEvent } from "./guideEvents";
+import { GuidePanel, guideCell, type OpenGuide } from "./components/GuidePanel";
 import "./style.css";
+import "./guide.css";
 const labels: Record<Difficulty, string> = {
   EASY: "Лёгкий",
   MEDIUM: "Средний",
   HARD: "Сложный",
-};
-const technique: Record<string, string> = {
-  NAKED_SINGLE: "Единственный кандидат",
-  HIDDEN_SINGLE: "Единственное место",
-  LOCKED_CANDIDATES: "Пересечение групп",
-  NAKED_PAIR: "Открытая пара",
-  HIDDEN_PAIR: "Скрытая пара",
 };
 const time = (ms: number) => {
   const t = Math.floor(ms / 1000);
@@ -84,7 +79,6 @@ type Page =
 type Modal =
   | { kind: "difficulty" }
   | { kind: "new"; level: Difficulty; replay: boolean }
-  | { kind: "hint"; value: Hint; index: number }
   | { kind: "check"; cells: number[] }
   | null;
 function Glyph({ name }: { name: string }) {
@@ -196,6 +190,8 @@ export default function Doku() {
   const trophyOrigin = useRef<Page>("home");
   function showTrophies() { trophyOrigin.current = page; setPage("trophies"); }
   const game = state.current;
+  const [openGuide, setOpenGuide] = useState<OpenGuide | null>(null);
+  useEffect(() => { setOpenGuide(null); }, [game?.id, page]);
   const completed = Boolean(game?.completed);
   useEffect(() => { if (completed && page === "play") window.scrollTo({top:0,behavior:"instant"}); }, [completed,page]);
   const running =
@@ -209,6 +205,8 @@ export default function Doku() {
     !modal &&
     !adBusy &&
     !failure && !profileBusy;
+  const activeGuide = running && openGuide?.gameId === game?.id ? openGuide : null;
+  const frame = activeGuide?.guide.frames[activeGuide.index];
   const restored = useRef(false);
   useEffect(() => {
     if (!loaded || bootFailure || modal || failure) return;
@@ -270,12 +268,34 @@ export default function Doku() {
     const timer=setInterval(sync,60000);const online=()=>sync();window.addEventListener('online',online);
     return()=>{clearTimeout(first);clearInterval(timer);window.removeEventListener('online',online)};
   },[loaded,accountId,page]);
-  function gameAction(fn: (g: Game) => Game) {
+  function showGuide(guide: Guide, index: number, requested = false) {
+    if (!running || !game) return;
+    setOpenGuide({ gameId: game.id, guide, index });
+    const stage = guide.frames[index].stage;
+    gameAction(g => readFrame(g, guide, index, requested), saved => {
+      if (requested) guideEvent("hint_requested", saved);
+      if (stage === "reason") guideEvent("hint_explained", saved);
+      if (stage === "answer")
+        guideEvent(guide.technique === "error" ? "hint_correction_shown" : "hint_answer_shown", saved);
+    });
+  }
+  function askForHelp() {
+    if (!game || !running) return;
+    const guide = guidance(game);
+    if (!guide) {
+      setModal({ kind: "check", cells: errors(game) });
+      void event("hint_unavailable", gameInfo(game));
+      return;
+    }
+    showGuide(guide, resumeFrame(game, guide), true);
+  }
+  function gameAction(fn: (g: Game) => Game, onSaved?: (saved: Game) => void) {
     if (failure || adBusy) return;
     const prev = sref.current.current;
     if (!prev) return;
     const timed = { ...prev, activeMs: clock.current.value(performance.now()) };
-    const next = fn(timed);
+    const { game: next, eventName } = followUp(prev, fn(timed));
+    if (next.undo !== prev.undo || next.redo !== prev.redo) setOpenGuide(null);
     if (next === timed && timed.activeMs === prev.activeMs) return;
     const before = prev.completed;
     if (next.undo !== prev.undo) {
@@ -309,7 +329,7 @@ export default function Doku() {
     // Selection and input preferences are UI state. The next move/checkpoint saves them.
     if (next.entries === prev.entries && next.notes === prev.notes &&
         next.undo === prev.undo && next.redo === prev.redo &&
-        next.completed === prev.completed && next.hints === prev.hints) {
+        next.completed === prev.completed && next.hints === prev.hints && next.help === prev.help) {
       const current = sref.current;
       const updated = {...current, current:next,
         normal:next.dailyDate ? current.normal : next,
@@ -319,19 +339,11 @@ export default function Doku() {
     }
     void persist(withGame(sref.current, next))
       .then(() => {
-        const move = lastItem(next.undo);
-        // Redo pushes the same move object back onto the undo stack.
-        if (move?.kind === "input" && next.undo.length > prev.undo.length && move !== lastItem(prev.redo)) {
-          const entered = move.changes.find(c => c.after !== 0 && c.after !== c.before);
-          if (entered) savedInput(entered.after === next.solution[entered.cell]);
-        }
-        if (next.completed && !before)
-          void event("game_completed", {
-            game_id: next.id,
-            difficulty: next.difficulty,
-            active_seconds: Math.floor(next.activeMs / 1000),
-            hints: next.hints,
-          });
+        const entered = manualEntry(prev, next);
+        if (entered) savedInput(entered.after === next.solution[entered.cell]);
+        if (eventName) guideEvent(eventName, next, prev.help?.pending);
+        onSaved?.(next);
+        if (next.completed && !before) void event("game_completed", gameInfo(next));
       })
       .catch(() => {});
     setClockMs(next.activeMs);
@@ -540,7 +552,7 @@ export default function Doku() {
     return () => window.removeEventListener("keydown", handler);
   }, [running, page, modal]);
   useEffect(() => {
-    const validSlot = running && window.innerHeight >= 740;
+    const validSlot = running && !activeGuide && window.innerHeight >= 740;
     const update = () => {
       const r = banner.current?.getBoundingClientRect();
       const visible =
@@ -581,9 +593,13 @@ export default function Doku() {
         }).catch(() => {});
 
     };
-  }, [running, page]);
+  }, [running, page, Boolean(activeGuide)]);
   function back() {
     if (adBusy || profileBusy) return;
+    if (activeGuide) {
+      setOpenGuide(null);
+      return;
+    }
     if (modal) {
       setModal(null);
       return;
@@ -650,26 +666,25 @@ export default function Doku() {
       setModal({ kind: "new", level, replay: true });
       return;
     }
+    const previous = sref.current.normal;
     requestBoard("normal");
     const g = newGame(p, replay);
     clock.current = new ActiveClock();
     clockGame.current = g.id;
     setClockMs(0);
-    void persist(withGame(sref.current, g)).catch(() => {});
+    void persist(withGame(sref.current, g)).then(() => {
+      if (previous && !previous.completed) void event("game_replaced", gameInfo(previous));
+      void event("game_started", {
+        ...gameInfo(g), puzzle_id: g.puzzleId, replay, bank_version: 1,
+      });
+    }).catch(() => {});
     setModal(null);
     setPaused(false);
     setPage("play");
-    void event("game_started", {
-      game_id: g.id,
-      puzzle_id: g.puzzleId,
-      difficulty: g.difficulty,
-      replay,
-      bank_version: 1,
-    });
   }
   function requestNew(level: Difficulty) {
     if (state.normal && !state.normal.completed) {
-      setModal({ kind: "new", level, replay: false });
+      setModal({ kind: "new", level, replay: !nextPuzzle(puzzles, state, level) });
       return;
     }
     start(level);
@@ -714,6 +729,7 @@ export default function Doku() {
   }
   function resume(g: Game, requested = false) {
     if (!g.completed && !requested) requestBoard(g.dailyDate ? "resume_daily" : "resume");
+    const freshDaily = g.dailyDate && !sref.current.daily[g.dailyDate];
     clock.current.setRunning(false, performance.now());
     checkpoint();
     void persist(
@@ -721,7 +737,11 @@ export default function Doku() {
         sref.current,
         sref.current.current?.id === g.id ? sref.current.current : g,
       ),
-    ).catch(() => {});
+    ).then(() => {
+      if (!g.completed)
+        void event(freshDaily ? "game_started" : "game_resumed",
+          { ...gameInfo(g), puzzle_id: g.puzzleId, replay: g.replay, bank_version: 1 });
+    }).catch(() => {});
     setPaused(false);
     setPage("play");
   }
@@ -753,6 +773,9 @@ export default function Doku() {
   const earnedYear = Array.from({length:12},(_,i)=>`${today.slice(0,4)}-${String(i+1).padStart(2,"0")}`).filter(m=>monthProgress(state.daily,m).tier>0).length;
   const archivedGame = Object.values(state.daily).filter(g => !g.completed && g.dailyDate !== today).sort((a,b)=>(b.updatedAt??0)-(a.updatedAt??0))[0];
   const followingDay = game?.dailyDate ? nextDaily(state,game.dailyDate,today) : null;
+  const onlyActiveLeft = modal?.kind === "new" && modal.replay && state.normal &&
+    !state.normal.completed && state.normal.difficulty === modal.level &&
+    !state.results.some(r => !r.dailyDate && r.puzzleId === state.normal!.puzzleId);
   const dailyAvailable = today >= DAILY_START && today <= DAILY_END;
   if (!loaded)
     return (
@@ -785,7 +808,7 @@ export default function Doku() {
       <header className="top">
         <button
           className="icon-button"
-          onClick={page === "home" ? showSettings : back}
+          onClick={page === "home" ? showSettings : activeGuide ? () => setPage("home") : back}
           aria-label={
             page === "home"
               ? "Настройки"
@@ -895,9 +918,11 @@ export default function Doku() {
           )}
 
           {page === "play" && game && (
-            <section className={`play ${completed ? "play-completed" : ""}`}>
+            <section className={`play ${completed ? "play-completed" : ""} ${activeGuide ? "guided" : ""}`}>
               <div className="game-heading">
-                {!completed && <p className="start-instruction" aria-live="polite">{game.selected !== null && game.givens[game.selected] ? "Исходная цифра — менять нельзя" : game.noteMode ? "Заметки включены — отмечайте кандидатов" : game.inputMode === "digit" ? game.activeDigit ? `Цифра ${game.activeDigit} выбрана — нажимайте клетки` : "Выберите цифру, затем клетки" : "Выберите пустую клетку, затем цифру"}</p>}
+                {!completed && <p className="start-instruction" aria-live="polite">{activeGuide && !game.noteMode && game.inputMode !== "digit" && !game.givens[game.selected ?? -1]
+                  ? game.selected === null ? "Можно сделать ход прямо на поле" : "Выберите цифру для выделенной клетки"
+                  : game.selected !== null && game.givens[game.selected] ? "Исходная цифра — менять нельзя" : game.noteMode ? "Заметки включены — отмечайте кандидатов" : game.inputMode === "digit" ? game.activeDigit ? `Цифра ${game.activeDigit} выбрана — нажимайте клетки` : "Выберите цифру, затем клетки" : "Выберите пустую клетку, затем цифру"}</p>}
                 <div>
                   <span className="eyebrow">
                     {game.dailyDate ? `${game.dailyDate} · ` : ""}
@@ -921,6 +946,8 @@ export default function Doku() {
                     aria-label="Поле судоку 9 на 9"
                   >
                     {b.map((d, c) => {
+                      const help = frame && guideCell(frame, c,
+                        activeGuide?.guide.technique === "error" && activeGuide.guide.cell === c);
                       const focusDigit =
                           game.inputMode === "digit"
                             ? game.activeDigit
@@ -935,10 +962,11 @@ export default function Doku() {
                           "cell",
                           celebrated.includes(c) ? "group-complete" : "",
                           game.givens[c] ? "given" : "entry",
-                          state.settings.highlightAreas && related.includes(c)
+                          help?.classes ?? "",
+                          !frame && state.settings.highlightAreas && related.includes(c)
                             ? "related"
                             : "",
-                          same ? "same" : "",
+                          !frame && same ? "same" : "",
                           selected === c ? "selected" : "",
                           bad.includes(c) ? "bad" : "",
                           c % 9 === 2 || c % 9 === 5 ? "block-right" : "",
@@ -958,7 +986,7 @@ export default function Doku() {
                               : -1
                           }
                           aria-pressed={selected === c}
-                          aria-label={`Строка ${Math.floor(c / 9) + 1}, столбец ${(c % 9) + 1}, ${d ? `цифра ${d}${game.givens[c] ? ", исходная" : ""}` : `пусто${game.notes[c] ? `, заметки ${digits(game.notes[c]).join(", ")}` : ""}`}${bad.includes(c) ? ", конфликт" : ""}`}
+                          aria-label={`Строка ${Math.floor(c / 9) + 1}, столбец ${(c % 9) + 1}, ${d ? `цифра ${d}${game.givens[c] ? ", исходная" : ""}` : `пусто${game.notes[c] ? `, заметки ${digits(game.notes[c]).join(", ")}` : ""}`}${bad.includes(c) ? ", конфликт" : ""}${help?.description ?? ""}`}
                           onClick={() =>
                             gameAction((g) =>
                               chooseCell(g, c, state.settings.autoNotes),
@@ -967,7 +995,7 @@ export default function Doku() {
                         >
                           {d ? (
                             <span className={game.givens[c] ? "given-digit" : "entered-digit"} key={d}>{d}</span>
-                          ) : (
+                          ) : help?.marks ?? (
                             <span className="notes">
                               {Array.from({ length: 9 }, (_, i) => (
                                 <i key={`${i}:${Boolean(game.notes[c] & (1 << (i + 1)))}`} className={game.notes[c] & (1 << (i + 1)) ? "note-present" : ""}>
@@ -1072,6 +1100,18 @@ export default function Doku() {
                     </div>
                   ) : (
                     <>
+                      {activeGuide ? (
+                        <GuidePanel {...activeGuide}
+                          change={index => showGuide(activeGuide.guide, index)}
+                          close={() => setOpenGuide(null)}
+                          apply={() => {
+                            const { guide } = activeGuide;
+                            gameAction(g => applyGuide(g, guide, state.settings.autoNotes), saved =>
+                              guideEvent(guide.technique === "error" ? "hint_erased" : "hint_applied", saved));
+                            setOpenGuide(null);
+                          }}
+                        />
+                      ) : (
                       <div className="tools">
                         <button
                           onClick={() => gameAction((g) => travel(g))}
@@ -1107,22 +1147,13 @@ export default function Doku() {
                         </button>
                         <button
                           disabled={!running}
-                          onClick={() => {
-                            const h = gameHint(game);
-                            setModal({ kind: "hint", value: h, index: 0 });
-                            void event("hint_used", {
-                              technique:
-                                h.kind === "logical"
-                                  ? lastItem(h.steps)!.technique
-                                  : "none",
-                              applied: false,
-                            });
-                          }}
+                          onClick={askForHelp}
                         >
                           <Glyph name="hint" />
                           <span>Подсказка</span>
                         </button>
                       </div>
+                      )}
                       <p className="input-caption">
                         {game.noteMode
                           ? "Заметки включены — отмечайте кандидатов"
@@ -1420,21 +1451,21 @@ export default function Doku() {
                 <span className="eyebrow">НОВАЯ ПАРТИЯ</span>
                 <h2>
                   {modal.replay
-                    ? "Все задачи уровня решены."
+                    ? onlyActiveLeft ? "Осталась текущая задача" : "Все задачи уровня решены."
                     : "Заменить текущую партию?"}
                 </h2>
                 <p>
                   {modal.replay
-                    ? "Можно повторить задачи этого уровня. Повторы учитываются как отдельные партии."
+                    ? onlyActiveLeft
+                      ? "Других нерешённых задач этого уровня нет. Можно заменить текущую партию повтором другой задачи."
+                      : state.normal && !state.normal.completed
+                        ? "Повтор заменит текущую партию и её заметки. Решённые задачи останутся в статистике."
+                        : "Можно повторить задачи этого уровня. Повторы учитываются как отдельные партии."
                     : "Текущее поле и его заметки будут заменены. Решённые партии останутся в статистике."}
                 </p>
                 <button
                   className="primary"
-                  onClick={() => {
-                    if (game && !game.completed)
-                      void event("game_replaced", { game_id: game.id });
-                    start(modal.level, modal.replay);
-                  }}
+                  onClick={() => start(modal.level, modal.replay)}
                 >
                   {modal.replay ? "Начать повтор" : "Заменить и начать"}
                 </button>
@@ -1442,7 +1473,7 @@ export default function Doku() {
                   Отмена
                 </button>
               </>
-            ) : modal.kind === "check" ? (
+            ) : (
               <>
                 <span className="eyebrow">ПРОВЕРКА</span>
                 <h2>
@@ -1472,71 +1503,6 @@ export default function Doku() {
                   }}
                 >
                   Вернуться к полю
-                </button>
-              </>
-            ) : modal.value.kind === "logical" ? (
-              <HintView
-                value={modal.value}
-                index={modal.index}
-                game={game!}
-                onNext={() => setModal({ ...modal, index: modal.index + 1 })}
-                apply={() => {
-                  gameAction((g) =>
-                    applyHint(
-                      g,
-                      modal.value.kind === "logical" ? modal.value.steps : [],
-                      state.settings.autoNotes,
-                    ),
-                  );
-                  void event("hint_used", {
-                    technique:
-                      modal.value.kind === "logical"
-                        ? lastItem(modal.value.steps)!.technique
-                        : "none",
-                    applied: true,
-                  });
-                  setModal(null);
-                }}
-              />
-            ) : (
-              <>
-                <h2>
-                  {modal.value.kind === "incorrect"
-                    ? "Сначала исправим ввод."
-                    : modal.value.kind === "complete"
-                      ? "Поле уже решено."
-                      : "Шаг не найден."}
-                </h2>
-                <p>
-                  {modal.value.kind === "incorrect"
-                    ? `Неверные цифры в клетках ${modal.value.cells.map((c) => `(${Math.floor(c / 9) + 1}, ${(c % 9) + 1})`).join(", ")}. Подсказка появится после исправления.`
-                    : "Попробуйте проверку поля."}
-                </p>
-                {modal.value.kind === "incorrect" && (
-                  <ErrorBoard
-                    game={game!}
-                    cells={modal.value.cells}
-                    choose={(c) => {
-                      gameAction((g) => ({ ...g, selected: c }));
-                      setModal(null);
-                    }}
-                  />
-                )}
-                <button
-                  className="primary"
-                  onClick={() => {
-                    if (modal.value.kind === "incorrect")
-                      gameAction((g) => ({
-                        ...g,
-                        selected:
-                          modal.value.kind === "incorrect"
-                            ? modal.value.cells[0]
-                            : g.selected,
-                      }));
-                    setModal(null);
-                  }}
-                >
-                  К полю
                 </button>
               </>
             )}
@@ -1604,60 +1570,6 @@ function ModalView({
     </div>
   );
 }
-function HintView({
-  value,
-  index,
-  game,
-  onNext,
-  apply,
-}: {
-  value: Extract<Hint, { kind: "logical" }>;
-  index: number;
-  game: Game;
-  onNext: () => void;
-  apply: () => void;
-}) {
-  const s = value.steps[index],
-    b = board(game);
-  return (
-    <>
-      <span className="eyebrow">
-        ПОДСКАЗКА · {index + 1}/{value.steps.length}
-      </span>
-      <h2>{technique[s.technique]}</h2>
-      <p>{explanation(s)}</p>
-      <div className="hint-grid" aria-label="Схема логического шага">
-        {b.map((d, c) => (
-          <span
-            key={c}
-            className={`${s.sourceCells.includes(c) ? "source" : ""} ${s.removals.some((r) => r.cell === c) ? "removal" : ""} ${s.unitIndex !== null && units[s.unitIndex].includes(c) ? "hint-unit" : ""} ${c % 9 === 2 || c % 9 === 5 ? "block-right" : ""} ${Math.floor(c / 9) === 2 || Math.floor(c / 9) === 5 ? "block-bottom" : ""}`}
-          >
-            {d ||
-              (s.sourceCells.includes(c)
-                ? s.digits.join("·")
-                : s.removals
-                    .filter((r) => r.cell === c)
-                    .map((r) => r.digit)
-                    .join("·"))}
-          </span>
-        ))}
-      </div>
-      <p className="hint-legend">
-        Обводка — основание шага. Перечёркнутые цифры — исключения.
-      </p>
-      {index < value.steps.length - 1 ? (
-        <button className="primary" onClick={onNext}>
-          Следующий шаг →
-        </button>
-      ) : (
-        <button className="primary" onClick={apply}>
-          Применить подсказку
-        </button>
-      )}
-    </>
-  );
-}
-
 function BoardPreview({game}: {game?: Game}) {
   const cells = game ? board(game) : Array.from(puzzles[0].givens, Number);
   return <div className="board-preview" aria-hidden="true">{Array.from(cells).map((digit, i) => <span key={i} className={`${i%9===2 || i%9===5 ? "block-right" : ""} ${Math.floor(i/9)===2 || Math.floor(i/9)===5 ? "block-bottom" : ""}`}>{digit || ""}</span>)}</div>;

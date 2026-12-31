@@ -177,4 +177,41 @@ public class OfflineGameTest {
   }
  }
 
+
+ @Test public void guidedPracticeOffline() throws Exception {
+  Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+  new AtomicFile(new File(context.getFilesDir(), "sudoku-v1.json")).delete();
+  try (ActivityScenario<MainActivity> s = ActivityScenario.launch(MainActivity.class)) {
+   waitFor(s, "!!document.querySelector('.new-game .primary')");
+   evaluate(s, "document.querySelector('.new-game .primary').click()");
+   waitFor(s, "!!document.querySelector('.difficulty-list button')");
+   evaluate(s, "document.querySelector('.difficulty-list button').click()");
+   waitFor(s, "document.querySelectorAll('.cell.entry').length === 38 && !!document.querySelector('.tools button:last-child:not(:disabled)')");
+   tap(s, ".tools button:last-child");
+   waitFor(s, "document.querySelectorAll('.guide-area').length === 9 && !document.querySelector('.guide-focus')");
+   screenshot("android-hint-question.png", s);
+   tap(s, ".guide-primary");
+   waitFor(s, "!!document.querySelector('.guide-panel[data-stage=reason]')");
+   assertEquals("true", evaluate(s, "document.querySelector('.numpad').getBoundingClientRect().bottom <= innerHeight"));
+   screenshot("android-hint-reason.png", s);
+   tap(s, "[data-cell=\"65\"]");
+   waitFor(s, "!!document.querySelector('.cell.selected')");
+   tap(s, "[aria-label=\"Ввести 3\"]");
+   waitFor(s, "!!document.querySelector('.entered-digit') && !document.querySelector('.guide-panel')");
+   tap(s, "[data-cell=\"80\"]");
+   waitFor(s, "document.querySelector('.cell.selected').dataset.cell === '80'");
+   tap(s, "[aria-label=\"Ввести 4\"]");
+   waitFor(s, "document.querySelectorAll('.entered-digit').length === 2 && document.querySelector('.save-status').innerText === 'Сохранено'");
+   screenshot("android-hint-manual.png", s);
+   tap(s, ".tools button:last-child");
+   waitFor(s, "!!document.querySelector('.guide-skip')");
+   tap(s, ".guide-skip");
+   waitFor(s, "!!document.querySelector('.guide-panel[data-stage=answer]') && document.querySelectorAll('.entered-digit').length === 2");
+   screenshot("android-hint-answer.png", s);
+   tap(s, ".guide-primary");
+   waitFor(s, "document.querySelectorAll('.entered-digit').length === 3 && document.querySelector('.save-status').innerText === 'Сохранено'");
+   tap(s, ".tools button:first-child");
+   waitFor(s, "document.querySelectorAll('.entered-digit').length === 2 && document.querySelector('.save-status').innerText === 'Сохранено'");
+  }
+ }
 }

@@ -1,5 +1,7 @@
+import {validHelp, type HelpHistory} from "./help";
 import {activityOf,legacyActivity,activityTotals,type Activity} from './activity';
 import { lastItem, newGameId } from "./compat";
+import { prepared, practiceOrder, practiceStage } from "./curriculum";
 import {
   bit,
   hint,
@@ -11,6 +13,7 @@ import {
   type Step,
 } from "./engine";
 export interface PuzzleRef {
+  practiceStage?: number;
   puzzle_id: string;
   givens: string;
   solution: string;
@@ -28,6 +31,8 @@ export interface Move {
   changes: CellChange[];
 }
 export interface Game {
+  practiceStage?: number;
+  help?: HelpHistory;
   updatedAt?: number;
   dailyDate?: string;
   inputMode?: "cell" | "digit";
@@ -128,6 +133,7 @@ export function newGame(
   return {
     id,
     puzzleId: p.puzzle_id,
+    ...(!replay && p.practiceStage ? { practiceStage: p.practiceStage } : {}),
     bankVersion: 1,
     givens,
     solution,
@@ -153,7 +159,7 @@ export const conflicts = (g: Game) => {
     d && peers[i].some((p) => b[p] === d) ? [i] : [],
   );
 };
-function commit(
+export function commit(
   g: Game,
   entries: number[],
   notes: number[],
@@ -283,22 +289,38 @@ export function withGame(state: State, g: Game, now = Date.now()): State {
     },
   };
 }
-export function nextPuzzle<T extends PuzzleRef>(
-  ps: T[],
+export function nextPuzzle(
+  ps: readonly PuzzleRef[],
   s: State,
-  l: Difficulty,
-) {
-  const done = new Set(
-    s.results.filter((r) => !r.dailyDate).map((r) => r.puzzleId),
-  );
-  return ps.find((p) => p.difficulty === l && !done.has(p.puzzle_id)) ?? null;
+  level: Difficulty,
+): PuzzleRef | null {
+  const results = s.results.filter(r => !r.dailyDate && r.difficulty === level);
+  const solved = new Set(results.map(r => r.puzzleId));
+  const active = s.normal?.difficulty === level && !s.normal.completed
+    ? s.normal.puzzleId : undefined;
+  // Experienced easy players keep their bank order. Daily completions do not
+  // count towards ordinary practice, even for legacy dates sharing a puzzle ID.
+  const training = level === "EASY" && results.every(r => practiceStage(r.puzzleId));
+  let bank = ps.filter(p => p.difficulty === level);
+  if (training) bank = practiceOrder(bank, active ? undefined : lastItem(results)?.puzzleId);
+  const start = active ? bank.findIndex(p => p.puzzle_id === active) + 1 : 0;
+  for (let i = 0; i < bank.length; i++) {
+    const puzzle = bank[(start + i) % bank.length];
+    if (puzzle.puzzle_id !== active && !solved.has(puzzle.puzzle_id))
+      return training ? prepared(puzzle) : puzzle;
+  }
+  return null;
 }
-/** Cycle through the bank after the most recently completed repeat. */
+/** Cycle through the original bank on explicit repeat, skipping the active board. */
 export function repeatPuzzle<T extends PuzzleRef>(ps:T[], s:State, level:Difficulty) {
-  const bank=ps.filter(p=>p.difficulty===level);
-  const last=lastItem(s.results.filter(r=>!r.dailyDate && r.replay && r.difficulty===level));
-  const index=last ? bank.findIndex(p=>p.puzzle_id===last.puzzleId) : -1;
-  return bank[(index+1)%bank.length] ?? null;
+  const bank = ps.filter(p => p.difficulty === level);
+  if (!bank.length) return null;
+  const active = s.normal?.difficulty === level && !s.normal.completed
+    ? s.normal.puzzleId : undefined;
+  const last = lastItem(s.results.filter(r => !r.dailyDate && r.replay && r.difficulty === level));
+  const index = bank.findIndex(p => p.puzzle_id === (active ?? last?.puzzleId));
+  const next = bank[(index + 1) % bank.length];
+  return next.puzzle_id === active ? null : next;
 }
 export function validateState(value: unknown): State {
   const raw = value as State;
@@ -415,6 +437,10 @@ export function validateState(value: unknown): State {
       typeof g.id !== "string" ||
       typeof g.puzzleId !== "string" ||
       g.bankVersion !== 1 ||
+      (g.practiceStage !== undefined && (
+        g.dailyDate !== undefined || g.replay || g.difficulty !== "EASY" ||
+        g.practiceStage !== practiceStage(g.puzzleId)
+      )) ||
       !["EASY", "MEDIUM", "HARD"].includes(g.difficulty) ||
       !valid(g.givens) ||
       !valid(g.solution) ||
@@ -442,6 +468,7 @@ export function validateState(value: unknown): State {
       typeof g.completed !== "boolean" ||
       typeof g.replay !== "boolean" ||
       !okNumber(g.activeMs) ||
+      !validHelp(g.help) ||
       !Number.isInteger(g.hints) ||
       g.hints < 0 ||
       !Array.isArray(g.undo) ||

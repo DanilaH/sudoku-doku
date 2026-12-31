@@ -1,6 +1,21 @@
 import { bit, peers } from "./engine";
-import { commit, erase, type Game } from "./game";
+import { lastItem } from "./compat";
+import { commit, travel, type Game } from "./game";
 import { guidance, type Guide } from "./guidance";
+
+export function eraseMistake(g: Game): Game {
+  const cell = g.selected;
+  if (g.completed || cell === null || g.givens[cell] ||
+      !g.entries[cell] || g.entries[cell] === g.solution[cell]) return g;
+  // Undo only the note cleanup caused by this exact input. An older mistake
+  // may be followed by deliberate edits, which must survive correction.
+  const last = lastItem(g.undo);
+  const restore = last?.kind === "input" &&
+    last.changes.some(c => c.cell === cell && c.before !== c.after);
+  const entries = g.entries.slice();
+  entries[cell] = 0;
+  return commit(g, entries, restore ? travel(g).notes : g.notes, "erase");
+}
 
 /** Recompute at the moment of application. Never trust a stale frame or its removals. */
 export function applyGuide(g: Game, displayed: Guide, autoNotes: boolean): Game {
@@ -13,8 +28,7 @@ export function applyGuide(g: Game, displayed: Guide, autoNotes: boolean): Game 
   const selected = { ...g, selected: cell };
   let next: Game;
   if (current.technique === "error") {
-    if (!g.entries[cell] || g.entries[cell] === g.solution[cell]) return g;
-    next = erase(selected);
+    next = eraseMistake(selected);
   } else {
     if (g.entries[cell] || digit !== g.solution[cell]) return g;
     const entries = g.entries.slice(), notes = g.notes.slice();

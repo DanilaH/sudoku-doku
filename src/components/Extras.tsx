@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { monthProgress } from "../core/trophies";
-import { board, type Game } from "../core/game";
+import type { Game } from "../core/game";
 export function Calendar({
   daily,
   today,
@@ -112,35 +112,6 @@ export function Calendar({
         Даты определяются по времени устройства. Прогресс хранится здесь. Новые ежедневные задачи имеют отдельный банк.
       </p>
     </section>
-  );
-}
-export function ErrorBoard({
-  game,
-  cells,
-  choose,
-}: {
-  game: Game;
-  cells: number[];
-  choose: (c: number) => void;
-}) {
-  if (!cells.length) return null;
-  return (
-    <>
-      <div className="hint-grid error-grid" aria-label="Схема ошибок">
-        {board(game).map((d, c) => (
-          <button
-            key={c}
-            disabled={!cells.includes(c)}
-            className={`${cells.includes(c) ? "bad" : ""} ${c % 9 === 2 || c % 9 === 5 ? "block-right" : ""} ${Math.floor(c / 9) === 2 || Math.floor(c / 9) === 5 ? "block-bottom" : ""}`}
-            aria-label={`Строка ${Math.floor(c / 9) + 1}, столбец ${(c % 9) + 1}${cells.includes(c) ? ", ошибка" : ""}`}
-            onClick={() => choose(c)}
-          >
-            {d || ""}
-          </button>
-        ))}
-      </div>
-      <p>Нажмите на отмеченную клетку, чтобы перейти к исправлению.</p>
-    </>
   );
 }
 const lessons = [

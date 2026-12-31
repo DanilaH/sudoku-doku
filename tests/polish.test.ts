@@ -14,6 +14,12 @@ import {
   digitComplete,
 } from "../src/core/game";
 import { dailyPuzzle, openDaily, localDate } from "../src/core/daily";
+it("shows local conflicts by default and honours the saved preference", () => {
+  const state = initialState();
+  expect(state.settings).toMatchObject({ conflicts: true, autoCheck: false });
+  state.settings.conflicts = false;
+  expect(validateState(state).settings.conflicts).toBe(false);
+});
 it("migrates v1 without losing moves, notes, results or custom settings", () => {
   let g = newGame(puzzles[0]);
   g = input({ ...g, selected: g.givens.indexOf(0), noteMode: true }, 3);
@@ -70,6 +76,32 @@ it("digit-first selection is not a move, supports notes and protects givens", ()
   );
   expect(g.notes[g.selected!]).toBe(1 << 3);
   expect(chooseDigit(g, 3, true).activeDigit).toBeNull();
+});
+it("releases a completed digit on input, undo, redo and reload", () => {
+  const d = 1;
+  let g = chooseDigit({ ...newGame(puzzles[0]), inputMode: "digit" }, d, true);
+  for (let c = 0; c < 81; c++)
+    if (!g.givens[c] && g.solution[c] === d)
+      g = chooseCell(g, c, true);
+  expect(digitComplete(g, d)).toBe(true);
+  expect(g.activeDigit).toBeNull();
+  const blank = g.givens.findIndex((v, i) => !v && !g.entries[i]);
+  expect(chooseCell(g, blank, true).entries).toEqual(g.entries);
+  expect(chooseDigit(g, d, true).activeDigit).toBeNull();
+
+  const undone = chooseDigit(travel(g), d, true);
+  expect(undone.activeDigit).toBe(d);
+  expect(travel(undone, true).activeDigit).toBeNull();
+  const removed = input({ ...g, selected: g.entries.indexOf(d) }, d);
+  expect(travel(chooseDigit(removed, d, true)).activeDigit).toBeNull();
+
+  const stale = { ...g, activeDigit: d };
+  expect(chooseCell(stale, blank, true).entries).toEqual(g.entries);
+  const restored = validateState(JSON.parse(JSON.stringify(withGame(initialState(), stale))));
+  expect(restored.current?.activeDigit).toBeNull();
+  expect(restored.normal?.activeDigit).toBeNull();
+  expect(restored.current?.entries).toEqual(g.entries);
+  expect(stale.activeDigit).toBe(d);
 });
 it("nine misplaced instances never count as a completed digit", () => {
   let g = newGame(puzzles[0]);

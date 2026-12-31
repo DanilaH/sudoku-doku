@@ -12,12 +12,12 @@ export function stopSound() {
   active.clear();
   if (context?.state === "running") void context.suspend().catch(() => {});
 }
-export type Sound = "select" | "input" | "note" | "erase" | "mode" | "win";
+export type Sound = "select" | "input" | "note" | "erase" | "mode" | "conflict" | "group" | "win";
 // Short, damped wooden/mallet tones; generated locally, no audio downloads.
 export function playSound(kind: Sound) {
   if (document.hidden) return;
   const now = performance.now();
-  if (kind !== "win" && now - last < 35) return;
+  if (kind !== "win" && kind !== "group" && now - last < 35) return;
   last = now;
   try {
     context ??= new AudioContext();
@@ -27,26 +27,17 @@ export function playSound(kind: Sound) {
       .resume()
       .then(() => {
         if (document.hidden || token !== generation || active.size > 24) return;
-        const notes =
-          kind === "win"
-            ? [523.25, 659.25, 783.99, 1046.5]
-            : [
-                kind === "mode"
-                  ? 392
-                  : kind === "note"
-                    ? 880
-                    : kind === "erase"
-                      ? 294
-                      : 587.33,
-              ];
-        const duration =
-          kind === "win"
-            ? 0.3
-            : kind === "select"
-              ? 0.035
-              : kind === "note"
-                ? 0.065
-                : 0.1;
+        // One response per gesture. A duplicate gets a muted tap, a closed
+        // group a brief rising pair. No answer is disclosed by sound alone.
+        const notes = {
+          select: [523], input: [587.33], note: [880], erase: [294],
+          mode: [392], conflict: [220], group: [587.33, 880],
+          win: [523.25, 659.25, 783.99, 1046.5],
+        }[kind];
+        const duration = {
+          select: 0.035, input: 0.12, note: 0.065, erase: 0.09,
+          mode: 0.1, conflict: 0.085, group: 0.2, win: 0.3,
+        }[kind];
         notes.forEach((frequency, i) => {
           [1, 2.76].forEach((partial, j) => {
             const o = ctx.createOscillator(),

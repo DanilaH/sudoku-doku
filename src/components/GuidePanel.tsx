@@ -28,23 +28,23 @@ export function GuidePanel({ guide, index, change, apply, close }: {
   return (
     <section className="guide-panel" data-technique={guide.technique}
       data-stage={frame.stage} aria-label="Подсказка к ходу">
-      <div className="guide-copy">
-        <p role="status" aria-live="polite" aria-atomic="true">{frame.text}</p>
-        <button className="guide-close" aria-label="Закрыть подсказку" onClick={close}>×</button>
-      </div>
-      <div className="guide-actions">
-        {index > 0 && (
-          <button className="guide-back" aria-label="Предыдущий шаг" onClick={() => change(index - 1)}>←</button>
-        )}
-        <button ref={primary} className="guide-primary" onClick={done ? apply : () => change(index + 1)}>
-          {next}
+      <p role="status" aria-live="polite" aria-atomic="true">{frame.text}</p>
+      <button ref={primary} className="guide-primary" aria-label={next}
+        onClick={done ? apply : () => change(index + 1)}>
+        {done ? mistake ? "Стереть" : "Вписать" : reveal ? mistake ? "Как исправить" : "Ответ" : next}
+      </button>
+      <button className="guide-close" aria-label="Закрыть подсказку" onClick={close}>×</button>
+      {index ? (
+        <button className="guide-back" aria-label="Предыдущий шаг" onClick={() => change(index - 1)}>
+          <span aria-hidden="true">←</span> Назад
         </button>
-        {!reveal && !done && (
-          <button className="guide-skip" onClick={mistake ? apply : () => change(last)}>
-            {mistake ? "Стереть ошибку" : "Показать ответ"}
-          </button>
-        )}
-      </div>
+      ) : (
+        <button className="guide-skip" onClick={mistake ? apply : () => change(last)}
+          aria-label={mistake ? "Стереть ошибку" : "Показать ответ"}>
+          <span aria-hidden="true">{mistake ? "⌫" : "?"}</span>
+          {mistake ? "Стереть" : "Ответ"}
+        </button>
+      )}
     </section>
   );
 }

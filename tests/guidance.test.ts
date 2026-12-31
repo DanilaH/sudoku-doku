@@ -20,7 +20,7 @@ describe("Guide the player on the current board", () => {
     expect(guide).toMatchObject({ technique: "gap", cell: 65, digit: 3 });
     expect(guide.frames.map(f => f.stage)).toEqual(["prompt", "reason", "answer"]);
     expect(guide.frames[0].area).toEqual(units[24]);
-    expect(guide.frames[0].text).toContain("нижнем левом квадрате");
+    expect(guide.frames[0].text).toBe("Какой цифры не хватает в нижнем левом квадрате?");
     for (const f of guide.frames.slice(0, 2)) {
       expect(f.text).not.toContain("3");
       expect(f.focus).toEqual([]);
@@ -128,6 +128,7 @@ describe("Guide the player on the current board", () => {
         expect(guide.frames[0].stage).toBe("prompt");
         expect(guide.frames[guide.frames.length - 1].stage).toBe("answer");
         for (const f of guide.frames) {
+          expect(f.text.length).toBeLessThanOrEqual(70);
           for (const r of f.blocked) expect(g.solution[r.cell]).not.toBe(r.digit);
         }
         g = input({ ...g, selected: guide.cell }, guide.digit);

@@ -48,12 +48,11 @@ export function readFrame(g: Game, guide: Guide, index: number, requested: boole
     answers: h.answers + Number(stage === "answer" && guide.technique !== "error"),
     pending: { cell: guide.cell, technique: guide.technique, stage, frame: index, targetEntered: false },
   };
-  // A revealed answer should be directly typeable. Clear the old selection
-  // when asking for a new region so typing cannot overwrite the previous move.
+  // Select the answer without changing the player's pencil preference.
+  // A new region must not leave the previous move armed.
   const target = stage === "answer" || guide.technique === "error";
   return {
-    ...g, help, selected: target ? guide.cell : null,
-    ...(target ? { noteMode: false } : {}),
+    ...g, help, selected: target ? guide.cell : requested ? null : g.selected,
     ...(requested && g.inputMode === "digit" ? { activeDigit: null } : {}),
   };
 }

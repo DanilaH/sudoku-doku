@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { applyGuide } from "../src/core/applyGuide";
+import { applyGuide, eraseMistake } from "../src/core/applyGuide";
 import { puzzles } from "../src/core/bank";
 import { initialState, input, newGame, nextPuzzle, travel, validateState, withGame, type Game } from "../src/core/game";
 import { guidance } from "../src/core/guidance";
@@ -71,6 +71,48 @@ describe("guide progress and saved actions", () => {
     expect(erased.game.hints).toBe(0);
     expect(erased.game.help?.answers).toBe(0);
     expect(travel(erased.game).entries[65]).toBe(5);
+  });
+
+  it("preserves pencil mode and the pending observation until a real entry", () => {
+    const g = { ...start(), noteMode: true }, guide = guidance(g)!;
+    const prompt = readFrame(g, guide, 0, true);
+    const noted = enter(prompt, guide.cell, guide.digit).game;
+    expect(noted.help?.pending).toEqual(prompt.help?.pending);
+    const shown = readFrame(noted, guide, guide.frames.length - 1, false);
+    expect(shown.noteMode).toBe(true);
+    expect(shown.notes[guide.cell]).toBe(1 << guide.digit);
+    const placed = enter({ ...shown, noteMode: false }, guide.cell, guide.digit);
+    expect(placed.game.entries[guide.cell]).toBe(guide.digit);
+    expect(placed.eventName).toBe("hint_manual_target");
+    const wrong = enter({ ...prompt, noteMode: false }, guide.cell, 1).game;
+    expect(readFrame({ ...wrong, noteMode: true }, guidance(wrong)!, 0, true).noteMode).toBe(true);
+  });
+
+  it("restores notes lost to the last mistake, preserving undo and later edits", () => {
+    const g = start();
+    const cell = 65, peer = 66;
+    let noted = input({ ...g, selected: peer, noteMode: true }, 9);
+    noted = input({ ...noted, selected: cell }, 3);
+    const wrong = input({ ...noted, noteMode: false }, 9, true);
+    expect(wrong.notes[peer]).toBe(0);
+    expect(wrong.notes[cell]).toBe(0);
+    const corrected = applyGuide(wrong, guidance(wrong)!, true);
+    expect(corrected.entries).toEqual(noted.entries);
+    expect(corrected.notes).toEqual(noted.notes);
+    expect(eraseMistake(wrong)).toEqual(corrected);
+    const undone = travel(corrected);
+    expect(undone.notes).toEqual(wrong.notes);
+    expect(undone.entries).toEqual(wrong.entries);
+    expect(travel(undone, true).notes).toEqual(noted.notes);
+    expect(() => validateState(withGame(initialState(), corrected))).not.toThrow();
+
+    const later = input({ ...wrong, noteMode: true, selected: peer }, 4);
+    const cleared = eraseMistake({ ...later, selected: cell });
+    expect(cleared.entries[cell]).toBe(0);
+    expect(cleared.notes).toEqual(later.notes);
+    const correct = input({ ...g, selected: cell }, 3);
+    expect(eraseMistake(correct)).toBe(correct);
+    expect(eraseMistake(g)).toBe(g);
   });
 
   it("sends only the allowlisted guide fields and validates imported history", () => {

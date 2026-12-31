@@ -7,6 +7,6 @@ const duration=(ms:number|null)=>{if(ms===null)return '—';const secs=Math.floo
 export function Statistics({state}:{state:State}){
  const [level,setLevel]=useState<Difficulty|undefined>();const p=statistics(state,level);
  return <section className="simple statistics"><h1>Статистика</h1><div className="stats-tabs" role="group" aria-label="Сложность статистики">{[undefined,...levels].map(l=><button key={l??'all'} aria-pressed={level===l} onClick={()=>setLevel(l)}>{l?labels[l]:'Все'}</button>)}</div>
- <dl className="stats-metrics"><div><dt>Завершено партий</dt><dd>{p.count}</dd></div><div><dt>Без подсказок</dt><dd>{p.unassisted}</dd></div><div><dt>Время в игре</dt><dd>{duration(p.activeMs)}</dd></div><div><dt>Среднее время решения</dt><dd>{duration(p.average)}</dd></div>{level&&<><div><dt>Лучшее без подсказок</dt><dd>{duration(p.best(false))}</dd></div><div><dt>Лучшее с подсказками</dt><dd>{duration(p.best(true))}</dd></div></>}</dl>
+ <dl className="stats-metrics"><div><dt>Завершено партий</dt><dd>{p.count}</dd></div><div><dt>Без автоподстановок</dt><dd>{p.unassisted}</dd></div><div><dt>Время в игре</dt><dd>{duration(p.activeMs)}</dd></div><div><dt>Среднее время решения</dt><dd>{duration(p.average)}</dd></div>{level&&<><div><dt>Лучшее без автоподстановок</dt><dd>{duration(p.best(false))}</dd></div><div><dt>Лучшее с автоподстановкой</dt><dd>{duration(p.best(true))}</dd></div></>}</dl>
  <p className="footnote">Обычные и ежедневные партии, включая повторные прохождения. Паузы и реклама не учитываются.</p></section>
 }

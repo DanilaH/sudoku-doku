@@ -70,6 +70,7 @@ export interface Settings {
   keepAwake: boolean;
   sound: boolean;
   showTimer: boolean;
+  showRemaining: boolean;
   largeDigits: boolean;
   highlightAreas: boolean;
   highlightSame: boolean;
@@ -104,10 +105,11 @@ export const initialState = (): State => ({
   results: [],
   settings: {
     theme: "system",
-    conflicts: false,
+    conflicts: true,
     keepAwake: false,
     sound: true,
     showTimer: true,
+    showRemaining: false,
     largeDigits: false,
     highlightAreas: true,
     highlightSame: true,
@@ -179,14 +181,14 @@ export function commit(
       : [],
   );
   if (!changes.length) return g;
-  return {
+  return releaseCompletedDigit({
     ...g,
     entries,
     notes,
     undo: [...g.undo, { kind, changes }],
     redo: [],
     completed: board({ ...g, entries }).every((d, i) => d === g.solution[i]),
-  };
+  });
 }
 export function input(g: Game, d: number, autoNotes = false): Game {
   if (!Number.isInteger(d) || d < 1 || d > 9) throw Error("Invalid digit");
@@ -224,13 +226,13 @@ export function travel(g: Game, redo = false): Game {
     e[c.cell] = redo ? c.after : c.before;
     n[c.cell] = redo ? c.notesAfter : c.notesBefore;
   }
-  return {
+  return releaseCompletedDigit({
     ...g,
     entries: e,
     notes: n,
     undo: redo ? [...g.undo, move] : g.undo.slice(0, -1),
     redo: redo ? g.redo.slice(0, -1) : [...g.redo, move],
-  };
+  });
 }
 export const gameHint = (g: Game): Hint =>
   hint(g.givens, g.entries, g.solution, g.difficulty);
@@ -343,7 +345,10 @@ export function validateState(value: unknown): State {
     s.daily = {};
     s.settings = { ...initialState().settings, ...s.settings };
   }
+  // Older players already had counters on the keypad. Preserve that layout.
+  if (s.settings && s.settings.showRemaining === undefined) s.settings.showRemaining = true;
   const extra = [
+    "showRemaining",
     "sound",
     "showTimer",
     "largeDigits",
@@ -530,8 +535,13 @@ export function validateState(value: unknown): State {
         }
     }
   }
-  // Completed games cannot undo. Compact old saves only after validating their history.
-  for (const g of [s.current,s.normal,...Object.values(s.daily)]) if(g?.completed){g.undo=[];g.redo=[];}
+  // Older saves could keep a completed digit armed. Normalise all copies only
+  // after checking the consistency of the slots and their history.
+  for (const g of [s.current, s.normal, ...Object.values(s.daily)]) {
+    if (!g) continue;
+    if (g.activeDigit && digitComplete(g, g.activeDigit)) g.activeDigit = null;
+    if (g.completed) { g.undo = []; g.redo = []; }
+  }
   return s;
 }
 
@@ -549,14 +559,19 @@ export function digitComplete(g: Game, d: number) {
     b.every((n, i) => (n === d) === (g.solution[i] === d))
   );
 }
+function releaseCompletedDigit(g: Game): Game {
+  return g.activeDigit && digitComplete(g, g.activeDigit)
+    ? { ...g, activeDigit: null }
+    : g;
+}
 export function chooseCell(g: Game, c: number, autoNotes: boolean): Game {
-  const next = { ...g, selected: c };
-  return g.inputMode === "digit" && g.activeDigit
-    ? input(next, g.activeDigit, autoNotes)
+  const next = releaseCompletedDigit({ ...g, selected: c });
+  return next.inputMode === "digit" && next.activeDigit
+    ? input(next, next.activeDigit, autoNotes)
     : next;
 }
 export function chooseDigit(g: Game, d: number, autoNotes: boolean): Game {
   return g.inputMode === "digit"
-    ? { ...g, activeDigit: g.activeDigit === d ? null : d }
+    ? { ...g, activeDigit: g.activeDigit === d || digitComplete(g, d) ? null : d }
     : input(g, d, autoNotes);
 }

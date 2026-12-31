@@ -59,11 +59,11 @@ function correction(b: Board, cell: number): Guide {
   return {
     technique: "error", cell, digit: 0,
     frames: [
-      frame("prompt", `Проверьте выделенную цифру ${d}. Можно ли её оставить?`, u ?? -1, [cell]),
+      frame("prompt", `Проверьте цифру ${d} в выделенной клетке.`, u ?? -1, [cell]),
       u !== undefined && other !== undefined
-        ? frame("reason", `${at(u)} уже есть ${d}. Цифры не должны повторяться.`, u, [cell, other])
+        ? frame("reason", `${at(u)} цифра ${d} повторяется.`, u, [cell, other])
         : frame("reason", `Повтора нет, но по решению здесь нужна другая цифра.`, -1, [cell]),
-      frame("answer", `Сотрите ${d} в выделенной клетке и попробуйте другой ход.`, u ?? -1, [cell]),
+      frame("answer", `Сотрите ${d} в выделенной клетке и попробуйте снова.`, u ?? -1, [cell]),
     ],
   };
 }
@@ -77,8 +77,8 @@ function simple(b: Board): Guide | null {
     return {
       technique: "gap", cell, digit,
       frames: [
-        frame("prompt", `Сколько пустых клеток ${locations[gap]}?`, gap),
-        frame("reason", "Здесь должны быть все цифры от 1 до 9. Какой не хватает?", gap),
+        frame("prompt", `Какой цифры не хватает ${locations[gap]}?`, gap),
+        frame("reason", "Проверьте цифры от 1 до 9. Впишите пропущенную.", gap),
         answer(b, gap, cell, digit),
       ],
     };
@@ -94,8 +94,8 @@ function simple(b: Board): Guide | null {
       return {
         technique: "choice", cell, digit,
         frames: [
-          frame("prompt", `Каких двух цифр не хватает ${locations[u]}?`, u),
-          frame("reason", `Не хватает ${ds.join(" и ")}. ${at(cross)} уже есть ${excluded}. Что остаётся?`,
+          frame("prompt", `Найдите две пропущенные цифры ${locations[u]}.`, u),
+          frame("reason", `Нужны ${ds.join(" и ")}. ${at(cross)} уже есть ${excluded}.`,
             u, [witness], [{ cell, digit: excluded }]),
           answer(b, u, cell, digit),
         ],
@@ -128,20 +128,20 @@ function explainElimination(s: Step, frames: GuideFrame[]) {
     const cross = through(cells[0]).find(i => i !== u && cells.every(c => units[i].includes(c)))!;
     const n = cells.length === 2 ? "два" : "три";
     frames.push(
-      frame("reason", `${at(u)} для ${ds} осталось ${n} места. Все они ${locations[cross]}.`, u, cells, [], marks),
-      frame("reason", `${at(cross)} одно из этих мест займёт ${ds}. Другие места отпадают.`,
+      frame("reason", `Для ${ds} осталось ${n} места. Все они ${locations[cross]}.`, u, cells, [], marks),
+      frame("reason", `${at(cross)} исключите ${ds} из остальных клеток.`,
         cross, cells, s.removals, marks),
     );
   } else {
     const hidden = s.technique === "HIDDEN_PAIR";
     frames.push(
       frame("reason", hidden
-        ? `${at(u)} цифры ${ds} могут стоять только в этих двух клетках.`
-        : `В двух отмеченных клетках возможны только ${ds}. Порядок пока неизвестен.`,
+        ? `${at(u)} для ${ds} есть лишь две клетки.`
+        : `В этих двух клетках возможны только ${ds}.`,
         u, cells, [], marks),
       frame("reason", hidden
-        ? `Обе клетки нужны для ${ds}. Другие цифры в них можно исключить.`
-        : `Обе клетки заняты парой. ${at(u)} для ${ds} других мест нет.`,
+        ? `Оставьте в этих клетках только ${ds}.`
+        : `${at(u)} исключите ${ds} из остальных клеток.`,
         u, cells, s.removals, marks),
     );
   }
@@ -151,7 +151,7 @@ function explainElimination(s: Step, frames: GuideFrame[]) {
 // with the group that explains the most, retaining earlier crossed-out places.
 function hidden(b: Board, u: number, cell: number, digit: number, prior: Candidate[], frames: GuideFrame[]) {
   let blocked = prior.filter(r => units[u].includes(r.cell) && r.digit === digit);
-  frames.push(frame(frames.length ? "reason" : "prompt", `Где ${locations[u]} может стоять ${digit}?`, u, [], blocked));
+  frames.push(frame(frames.length ? "reason" : "prompt", `Найдите место для ${digit} ${locations[u]}.`, u, [], blocked));
   const rest = new Set(units[u].filter(c => !b[c] && c !== cell && !blocked.some(r => r.cell === c)));
   while (rest.size) {
     const [best] = groups.filter(i => units[i].some(c => b[c] === digit))
@@ -172,13 +172,13 @@ function single(b: Board, cell: number, digit: number, prior: Candidate[], frame
   let blocked = prior.filter(r => r.cell === cell);
   frames.push(frame(frames.length ? "reason" : "prompt", "Какая цифра подойдёт в выделенную клетку?", u, [cell], blocked));
   const ds = missing(b, u);
-  frames.push(frame("reason", `${at(u)} не хватает цифр ${ds.join(", ")}.`, u, [cell], blocked));
+  frames.push(frame("reason", `${at(u)} нужны ${ds.join(", ")}.`, u, [cell], blocked));
   for (const d of ds) {
     if (d === digit || blocked.some(r => r.digit === d)) continue;
     const cross = through(cell).find(i => units[i].some(c => b[c] === d))!;
     const witness = units[cross].find(c => b[c] === d)!;
     blocked = [...blocked, { cell, digit: d }];
-    frames.push(frame("reason", `${at(cross)} уже есть ${d}. В эту клетку ${d} не подходит.`, u, [witness, cell], blocked));
+    frames.push(frame("reason", `${at(cross)} уже есть ${d}. Сюда ${d} не подходит.`, u, [witness, cell], blocked));
   }
   frames.push(answer(b, u, cell, digit));
 }
@@ -198,8 +198,8 @@ export function guidance(g: Game): Guide | null {
   if (first !== end) {
     const u = first.unitIndex!;
     frames.push(frame("prompt", first.technique === "LOCKED_CANDIDATES"
-      ? `Где ${locations[u]} может стоять ${first.digits[0]}?`
-      : `Какие две клетки ${locations[u]} займут цифры ${first.digits.join(" и ")}?`, u));
+      ? `Найдите все места для ${first.digits[0]} ${locations[u]}.`
+      : `Какие две клетки ${locations[u]} займут ${first.digits.join(" и ")}?`, u));
     for (const step of proof.slice(0, -1)) explainElimination(step, frames);
   }
   const removed = proof.flatMap(s => s.removals);

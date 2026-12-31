@@ -76,3 +76,21 @@ test('SDK storage rejection leaves local guest play available', async ({ page })
   await expect(page.locator('.board')).toBeVisible();
   await expect.poll(() => page.evaluate(k => !!localStorage.getItem(k), key)).toBe(true);
 });
+
+test('back-to-back SDK pause and resume leave the active timer running', async ({ page }) => {
+  await page.clock.install();
+  await sdk(page, '');
+  await page.goto('/');
+  await page.locator('.new-game .primary').click();
+  const timer = page.locator('[aria-label="Активное время"]');
+  await expect(timer).toBeVisible();
+  await page.evaluate(() => {
+    const {handlers} = window as any;
+    handlers.game_api_pause();
+    handlers.game_api_resume();
+  });
+  const before = await timer.textContent();
+  await page.clock.fastForward(4000);
+  await expect(timer).not.toHaveText(before!);
+  await expect(page.locator('.board .entry').first()).toBeEnabled();
+});

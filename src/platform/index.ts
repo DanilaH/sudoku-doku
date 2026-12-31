@@ -29,8 +29,23 @@ export async function showAd(onImpression: () => void) {
     void listener?.then(handle => handle?.remove()).catch(() => {});
   }
 }
-export async function keepAwake(enabled:boolean){if(isAndroid()){await Native.keepAwake({enabled});return}const nav=navigator as Navigator&{wakeLock?:{request(type:string):Promise<{release():Promise<void>}>}};if(enabled&&nav.wakeLock){try{wake=await nav.wakeLock.request('screen')}catch{}}else{await wake?.release();wake=null}}
-let wake:{release():Promise<void>}|null=null;
+let wake: WakeLockSentinel | null = null;
+let wakeRevision = 0;
+export async function keepAwake(enabled: boolean) {
+  if (isAndroid()) return Native.keepAwake({enabled});
+  const revision = ++wakeRevision;
+  if (!enabled) {
+    const previous = wake;
+    wake = null;
+    await previous?.release();
+    return;
+  }
+  if (!navigator.wakeLock || (wake && !wake.released)) return;
+  const lock = await navigator.wakeLock.request('screen');
+  // An OS permission dialog can finish after the app was backgrounded.
+  if (revision !== wakeRevision) await lock.release();
+  else wake = lock;
+}
 export function nativeLifecycle(active: (v: boolean) => void, back: () => void) {
   if (!isAndroid()) return () => {};
   let disposed = false;

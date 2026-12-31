@@ -37,13 +37,32 @@ async function store(target: WebStore, raw: string) {
   return packed;
 }
 
+// While the SDK is unavailable, keep the identity of the exact vault from
+// which offline edits started. A logout changes the active slot, so a revision
+// comparison alone cannot distinguish that case from two unrelated accounts.
+async function fingerprint(raw: string) {
+  try {
+    if (!globalThis.crypto?.subtle) return undefined;
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+    return btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  } catch {
+    // A restricted browser may not expose Web Crypto. Keep local play available.
+    return undefined;
+  }
+}
+
 // Both copies are device-local. Compare revisions only within one profile
 // with identical inactive slots. Cloud revisions are not device clocks.
-function offlineAhead(local: string, sdk: string) {
+async function offlineAhead(local: string, sdk: string) {
   try {
     const a = JSON.parse(local), b = JSON.parse(sdk);
     if (a.format !== b.format) return false;
     if (a.format === 'profiles-v1') {
+      if (typeof a.offlineBase === 'string') {
+        if (a.offlineBase !== await fingerprint(sdk)) return false;
+        validateState(b.profiles[b.active]);
+        return true;
+      }
       if (a.active !== b.active || typeof a.active !== 'string') return false;
       const { [a.active]: localSlot, ...localOther } = a.profiles;
       const { [b.active]: sdkSlot, ...sdkOther } = b.profiles;
@@ -63,6 +82,19 @@ export class YandexStorage implements Storage {
   private active?: WebStore;
   private legacyMirror?: WebStore;
   private migrateTo?: WebStore;
+  private offlineBase?: string;
+
+  private async legacyRead(raw: string | null) {
+    const value = await unpack(raw);
+    if (value !== null) {
+      const vault = JSON.parse(value);
+      if (vault?.format === 'profiles-v1') {
+        this.offlineBase = typeof vault.offlineBase === 'string'
+          ? vault.offlineBase : await fingerprint(value);
+      }
+    }
+    return value;
+  }
 
   constructor(private sdkStore?: WebStore) {}
 
@@ -87,17 +119,23 @@ export class YandexStorage implements Storage {
 
     if (!this.active || this.active === legacy) {
       this.active = legacy;
-      return unpack(localRaw);
+      return this.active === this.sdkStore ? unpack(localRaw) : this.legacyRead(localRaw);
     }
     const canonical = await unpack(sdkRaw);
     if (localRaw !== null && legacy && localRaw !== sdkRaw) {
       let local: string | null = null;
       try { local = await unpack(localRaw); }
       catch (e) { if (canonical === null) throw e; }
-      if (local !== null && (canonical === null || offlineAhead(local, canonical))) {
+      if (local !== null && (canonical === null || await offlineAhead(local, canonical))) {
         // Delay migration until the active slot has passed validation.
         this.migrateTo = this.active;
         this.active = legacy;
+        const vault = JSON.parse(local);
+        if (vault?.format === 'profiles-v1' && typeof vault.offlineBase === 'string') {
+          this.offlineBase = vault.offlineBase;
+          delete vault.offlineBase;
+          return JSON.stringify(vault);
+        }
         return local;
       }
     }
@@ -115,14 +153,37 @@ export class YandexStorage implements Storage {
       target.setItem(key, raw);
       this.legacyMirror = this.active;
       this.active = target;
+      if (this.offlineBase) {
+        this.offlineBase = undefined;
+        try { this.legacyMirror?.setItem(key, raw); } catch { /* SDK migration succeeded. */ }
+      }
     } catch {
       // Continue writing to the old key on an unavailable/read-only SDK.
     }
   }
 
-  async write(raw: string) {
+  async write(raw: string): Promise<void> {
     if (!this.active) throw Error('Storage not initialized');
-    const stored = await store(this.active, raw);
+    let stored: string;
+    try {
+      if (this.offlineBase) {
+        const vault = JSON.parse(raw);
+        if (vault.format === 'profiles-v1') raw = JSON.stringify({ ...vault, offlineBase: this.offlineBase });
+      }
+      stored = await store(this.active, raw);
+    } catch (error) {
+      // A bridge may allow reads but reject writes. Never switch to or
+      // overwrite an unrelated browser profile after a failed SDK operation.
+      const fallback = this.legacyMirror;
+      if (!fallback) throw error;
+      const sdkRaw = this.active.getItem(key);
+      const localRaw = fallback.getItem(key);
+      if (localRaw !== null && localRaw !== sdkRaw) throw error;
+      await this.legacyRead(sdkRaw);
+      this.active = fallback;
+      this.legacyMirror = undefined;
+      return this.write(raw);
+    }
     // getStorage can return a wrapper around the same localStorage. Do not
     // double-write it, and never let an optional offline copy block a save.
     try {

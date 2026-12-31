@@ -9,7 +9,8 @@ test('named controls and keyboard navigation survive pause and reduced motion',a
   await page.keyboard.press('Enter');
   const group=page.getByRole('group',{name:'Поле судоку 9 на 9'});
   await expect(group.getByRole('button')).toHaveCount(81);
-  const cell=group.getByRole('button',{name:/Строка 8, столбец 3, пусто/});
+  const cell=group.getByRole('button',{name:/Строка 8, столбец 3, /});
+  await expect(cell).toHaveAccessibleName(/пусто/);
   await cell.focus();
   await page.keyboard.press('Enter');
   await expect(cell).toHaveAttribute('aria-pressed','true');

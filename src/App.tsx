@@ -413,6 +413,10 @@ export default function Doku() {
         clock.current.setRunning(false, performance.now());
         checkpoint();
         stopSound();
+      } else if (before && !foreground.blocked && wasRunning.current) {
+        // Synchronous pause/resume callbacks can share one React render.
+        // In that case the "running" effect does not fire a second time.
+        clock.current.setRunning(true, performance.now());
       }
       setExternal(foreground.blocked);
     };

@@ -148,3 +148,58 @@ it('does not compare revision numbers across Yandex accounts or overwrite an unr
   expect(legacy.getItem('sudoku-doku-v1')).toBe(vault('yandex:a', 50));
   expect(sdk.getItem('sudoku-doku-v1')).toBe(vault('yandex:b', 2));
 });
+
+it('keeps a deliberate offline logout and guest progress after SDK recovery', async () => {
+  const legacy = web(null);
+  const sdk = web(null);
+  vi.stubGlobal('window', { localStorage: legacy });
+  const online = new ProfileStorage(new YandexStorage(sdk));
+  await online.read();
+  await online.connect('yandex:a', state(3, 'A'));
+  const offline = new ProfileStorage(new YandexStorage());
+  await offline.read();
+  await offline.disconnect();
+  const guest = new SaveQueue(offline);
+  await guest.load();
+  await guest.saveLocal(state(10, 'Гость'));
+  const recovered = new ProfileStorage(new YandexStorage(sdk));
+  expect(JSON.parse((await recovered.read())!)).toEqual(state(10, 'Гость'));
+  expect(recovered.accountId).toBeNull();
+  const synced = JSON.parse(sdk.getItem('sudoku-doku-v1')!);
+  expect(synced.profiles['yandex:a'].profile.name).toBe('A');
+  expect(synced.active).toBe('guest');
+  expect(synced.offlineBase).toBeUndefined();
+  expect(legacy.getItem('sudoku-doku-v1')).toBe(sdk.getItem('sudoku-doku-v1'));
+});
+
+it('uses browser storage if the SDK permits reads but refuses the first save', async () => {
+  const sdk = web(null);
+  sdk.setItem = () => { throw new DOMException('denied', 'SecurityError'); };
+  const legacy = web(null);
+  vi.stubGlobal('window', { localStorage: legacy });
+  const q = new SaveQueue(new ProfileStorage(new YandexStorage(sdk)));
+  expect(await q.load()).toBeNull();
+  await q.saveLocal(state(1));
+  await q.saveLocal(state(2));
+  const reload = new SaveQueue(new ProfileStorage(new YandexStorage(sdk)));
+  expect(await reload.load()).toEqual(state(2));
+  expect(sdk.getItem('sudoku-doku-v1')).toBeNull();
+});
+
+it('preserves both branches when the SDK snapshot also changed during offline play', async () => {
+  const vault = (name: string, revision: number) => JSON.stringify({
+    format: 'profiles-v1', active: 'yandex:a', profiles: { 'yandex:a': state(revision, name) },
+  });
+  const legacy = web(vault('A', 1));
+  const sdk = web(vault('Второе устройство', 3));
+  vi.stubGlobal('window', { localStorage: legacy });
+  const offline = new SaveQueue(new ProfileStorage(new YandexStorage()));
+  await offline.load();
+  await offline.saveLocal(state(10, 'Партия без сети'));
+  const before = legacy.getItem('sudoku-doku-v1');
+  const store = new SaveQueue(new ProfileStorage(new YandexStorage(sdk)));
+  expect(await store.load()).toEqual(state(3, 'Второе устройство'));
+  expect(sdk.getItem('sudoku-doku-v1')).toBe(vault('Второе устройство', 3));
+  await store.saveLocal(state(4, 'Сеть'));
+  expect(legacy.getItem('sudoku-doku-v1')).toBe(before);
+});

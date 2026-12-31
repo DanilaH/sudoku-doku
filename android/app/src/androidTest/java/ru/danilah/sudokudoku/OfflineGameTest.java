@@ -25,7 +25,14 @@ public class OfflineGameTest {
   InstrumentationRegistry.getInstrumentation().waitForIdleSync();
   Thread.sleep(2000);
   android.graphics.Bitmap bitmap=InstrumentationRegistry.getInstrumentation().getUiAutomation().takeScreenshot();
-  File path=new File(InstrumentationRegistry.getInstrumentation().getTargetContext().getExternalFilesDir(null),name);
+  Context app = InstrumentationRegistry.getInstrumentation().getTargetContext();
+  // On Android 11 the shell cannot pull another UID's app-specific external files.
+  // Read debug screenshots with run-as. Keep the releaseSmoke artifact layout.
+  boolean debug = (app.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+  File folder = debug ? new File(app.getFilesDir(), "screenshots") : app.getExternalFilesDir(null);
+  assertNotNull(folder);
+  assertTrue(folder.isDirectory() || folder.mkdirs());
+  File path = new File(folder, name);
   try(java.io.FileOutputStream out=new java.io.FileOutputStream(path)){assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out));}
   bitmap.recycle();
  }
@@ -66,7 +73,16 @@ public class OfflineGameTest {
   int cell;
   try(ActivityScenario<MainActivity>s=ActivityScenario.launch(MainActivity.class)){
    waitFor(s,"!!document.querySelector('.new-game .primary')");
-   s.onActivity(a->{int[] xy=new int[2];webView(a).getLocationOnScreen(xy);android.view.WindowInsets insets=a.getWindow().getDecorView().getRootWindowInsets();assertNotNull(insets);assertTrue("WebView below status bar",xy[1]>=insets.getInsets(android.view.WindowInsets.Type.systemBars()).top);});
+   s.onActivity(a -> {
+    int[] xy = new int[2];
+    webView(a).getLocationOnScreen(xy);
+    android.view.WindowInsets insets = a.getWindow().getDecorView().getRootWindowInsets();
+    assertNotNull(insets);
+    int top = android.os.Build.VERSION.SDK_INT >= 30
+        ? insets.getInsets(android.view.WindowInsets.Type.systemBars()).top
+        : insets.getSystemWindowInsetTop();
+    assertTrue("WebView below status bar", xy[1] >= top);
+   });
    assertEquals("true",evaluate(s,"document.documentElement.scrollHeight <= innerHeight"));
    screenshot("android-home-06.png");
    evaluate(s,"document.querySelector('.calendar-link').click()");
@@ -87,6 +103,7 @@ public class OfflineGameTest {
    waitFor(s,"!!document.querySelector('.difficulty-list button')");
    evaluate(s,"document.querySelector('.difficulty-list button').click()");
    waitFor(s,"!!document.querySelector('.board') && !document.querySelector('.cell').disabled");
+   screenshot("android-board.png");
    String c=evaluate(s,"Array.from(document.querySelectorAll('.cell')).findIndex(c=>!c.innerText.trim())");cell=Integer.parseInt(c);
    assertEquals("true",evaluate(s,"(()=>{const r=document.querySelector('.board').getBoundingClientRect();return r.width>0 && Math.abs(r.width-r.height)<=1})()"));
    tap(s,"[data-cell=\""+cell+"\"]");
@@ -118,6 +135,15 @@ public class OfflineGameTest {
    evaluate(s,"Array.from(document.querySelectorAll('.secondary-tools button')).find(b=>b.innerText==='Повтор').click()");
    waitFor(s,"document.querySelector('.cell.selected').innerText==='3' && document.querySelector('.save-status').innerText==='Сохранено'");
    screenshot("android-restored.png");
+  }
+ }
+
+ @Test public void dailyLaunchOffline() throws Exception {
+  try (ActivityScenario<MainActivity> s = ActivityScenario.launch(MainActivity.class)) {
+   waitFor(s, "!!document.querySelector('.daily-panel .primary')");
+   tap(s, ".daily-panel .primary");
+   waitFor(s, "document.querySelectorAll('.board .cell').length === 81 && !!document.querySelector('.cell.entry:not(:disabled)')");
+   screenshot("android-daily.png");
   }
  }
 

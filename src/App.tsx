@@ -320,7 +320,8 @@ export default function Doku() {
     void persist(withGame(sref.current, next))
       .then(() => {
         const move = lastItem(next.undo);
-        if (move?.kind === "input" && next.undo.length > prev.undo.length && next.redo !== prev.redo && !prev.redo.includes(move)) {
+        // Redo pushes the same move object back onto the undo stack.
+        if (move?.kind === "input" && next.undo.length > prev.undo.length && move !== lastItem(prev.redo)) {
           const entered = move.changes.find(c => c.after !== 0 && c.after !== c.before);
           if (entered) savedInput(entered.after === next.solution[entered.cell]);
         }

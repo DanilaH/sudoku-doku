@@ -77,9 +77,13 @@ jobs:
             adb shell am force-stop ru.danilah.sudokudoku.debug
             adb shell am instrument -w -e class ru.danilah.sudokudoku.OfflineGameTest#processDeathRestoresRedoHistory ru.danilah.sudokudoku.debug.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/android-process-death-test.log
             python3 -c 'from pathlib import Path; assert "OK (1 test)" in Path("artifacts/android-process-death-test.log").read_text()'
+            adb shell am instrument -w -e class ru.danilah.sudokudoku.OfflineGameTest#dailyLaunchOffline ru.danilah.sudokudoku.debug.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/android-daily-test.log
+            grep -q 'OK (1 test)' artifacts/android-daily-test.log
             adb logcat -d -s DokuStartup:I > artifacts/startup.log
             python3 tools/check-startup.py artifacts/startup.log
-            adb pull /sdcard/Android/data/ru.danilah.sudokudoku.debug/files artifacts/android-screenshots
+            mkdir -p artifacts/android-screenshots
+            adb exec-out run-as ru.danilah.sudokudoku.debug tar -C files/screenshots -cf - . | tar -xf - -C artifacts/android-screenshots
+            test -s artifacts/android-screenshots/android-restored.png
       - run: cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/sudoku-offline.apk
       - uses: actions/upload-artifact@v4
         if: always()

@@ -3,6 +3,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.platform.app.InstrumentationRegistry;
 import android.content.Context;
+import android.graphics.RectF;
 import android.util.AtomicFile;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -71,12 +72,45 @@ public class OfflineGameTest {
   scenario.onActivity(a->webView(a).evaluateJavascript(js,v->{result.set(v);latch.countDown();}));
   assertTrue("JS callback",latch.await(5,TimeUnit.SECONDS));return result.get();
  }
+ // The DOM can switch to home while Android still displays the preloader.
+ // Wait for the actual button before injecting a touch. Missing paint must
+ // fail the test even if the element already has a valid bounding box.
+ private void waitForHomePaint(ActivityScenario<MainActivity> s)throws Exception{
+  waitFor(s,"!!document.querySelector('.new-game .primary:not(:disabled)') && getComputedStyle(document.querySelector('.screen-content')).opacity==='1'");
+  RectF button = screenRect(s, ".new-game .primary");
+  long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+  while (System.nanoTime() < end) {
+   android.graphics.Bitmap frame = InstrumentationRegistry.getInstrumentation().getUiAutomation().takeScreenshot();
+   if (frame != null) {
+    try {
+     // Sample the background above the label, away from the rounded corners.
+     int blue = 0;
+     for (int i=-4; i<=4; i++) {
+      int pixel = frame.getPixel((int)(button.centerX() + i * button.width() / 10f), (int)(button.top + button.height() / 5f));
+      if (android.graphics.Color.blue(pixel) - android.graphics.Color.red(pixel) > 60) blue++;
+     }
+     if (blue >= 4) return;
+    } finally { frame.recycle(); }
+   }
+   Thread.sleep(120);
+  }
+  fail("Home action was not painted");
+ }
+ private RectF screenRect(ActivityScenario<MainActivity> s,String selector)throws Exception{
+  String encoded = evaluate(s,"(()=>{const r=document.querySelector('"+selector+"').getBoundingClientRect();return JSON.stringify([r.left,r.top,r.right,r.bottom,innerWidth])})()");
+  org.json.JSONArray rect = new org.json.JSONArray((String)new org.json.JSONTokener(encoded).nextValue());
+  int[] offset = new int[2], width = new int[1];
+  s.onActivity(a -> { webView(a).getLocationOnScreen(offset); width[0] = webView(a).getWidth(); });
+  double scale = width[0] / rect.getDouble(4);
+  RectF result = new RectF((float)(rect.getDouble(0)*scale), (float)(rect.getDouble(1)*scale),
+                          (float)(rect.getDouble(2)*scale), (float)(rect.getDouble(3)*scale));
+  result.offset(offset[0],offset[1]);
+  return result;
+ }
  private void tap(ActivityScenario<MainActivity> s,String selector)throws Exception{
-  String encoded=evaluate(s,"(()=>{const r=document.querySelector('"+selector+"').getBoundingClientRect();return JSON.stringify([r.x+r.width/2,r.y+r.height/2,innerWidth])})()");
-  String json=(String)new org.json.JSONTokener(encoded).nextValue();org.json.JSONArray point=new org.json.JSONArray(json);float[] screen=new float[2];
-  s.onActivity(a->{int[] loc=new int[2];webView(a).getLocationOnScreen(loc);try{float scale=(float)(webView(a).getWidth()/point.getDouble(2));screen[0]=loc[0]+(float)point.getDouble(0)*scale;screen[1]=loc[1]+(float)point.getDouble(1)*scale;}catch(Exception e){throw new RuntimeException(e);}});
+  RectF screen = screenRect(s,selector);
   long now=android.os.SystemClock.uptimeMillis();android.app.Instrumentation inst=InstrumentationRegistry.getInstrumentation();
-  android.view.MotionEvent down=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,screen[0],screen[1],0),up=android.view.MotionEvent.obtain(now,now+50,android.view.MotionEvent.ACTION_UP,screen[0],screen[1],0);
+  android.view.MotionEvent down=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,screen.centerX(),screen.centerY(),0),up=android.view.MotionEvent.obtain(now,now+50,android.view.MotionEvent.ACTION_UP,screen.centerX(),screen.centerY(),0);
   inst.sendPointerSync(down);inst.sendPointerSync(up);down.recycle();up.recycle();
  }
  private void waitFor(ActivityScenario<MainActivity>s,String condition)throws Exception{
@@ -102,7 +136,7 @@ public class OfflineGameTest {
   new AtomicFile(new File(context.getFilesDir(),"sudoku-v1.json")).delete();
   int cell;
   try(ActivityScenario<MainActivity>s=ActivityScenario.launch(MainActivity.class)){
-   waitFor(s,"!!document.querySelector('.new-game .primary')");
+   waitForHomePaint(s);
    s.onActivity(a -> {
     int[] xy = new int[2];
     webView(a).getLocationOnScreen(xy);
@@ -154,6 +188,7 @@ public class OfflineGameTest {
   try(ActivityScenario<MainActivity>s=ActivityScenario.launch(MainActivity.class)){
    waitFor(s,"!!document.querySelector('.continue')");
    assertEquals("true",evaluate(s,"document.querySelectorAll('.board-preview span').length===81 && document.querySelector('.saved-overview').innerText.includes('Осталось 37 клеток')"));
+   waitForHomePaint(s);
    screenshot("android-continue.png");
    evaluate(s,"document.querySelector('.continue').click()");
    waitFor(s,"!!document.querySelector('.board')");
@@ -174,7 +209,7 @@ public class OfflineGameTest {
 
  @Test public void dailyLaunchOffline() throws Exception {
   try (ActivityScenario<MainActivity> s = ActivityScenario.launch(MainActivity.class)) {
-   waitFor(s, "!!document.querySelector('.daily-panel .daily-action')");
+   waitForHomePaint(s);
    tap(s, ".daily-panel .daily-action");
    waitFor(s, "document.querySelectorAll('.board .cell').length === 81 && !!document.querySelector('.cell.entry:not(:disabled)')");
    screenshot("android-daily.png", s);
@@ -186,7 +221,7 @@ public class OfflineGameTest {
   Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
   new AtomicFile(new File(context.getFilesDir(), "sudoku-v1.json")).delete();
   try (ActivityScenario<MainActivity> s = ActivityScenario.launch(MainActivity.class)) {
-   waitFor(s, "!!document.querySelector('.new-game .primary')");
+   waitForHomePaint(s);
    tap(s, ".new-game .primary");
    waitFor(s, "document.querySelectorAll('.cell.entry').length === 38 && !!document.querySelector('.tools button:last-child:not(:disabled)')");
    tap(s, ".tools button:last-child");

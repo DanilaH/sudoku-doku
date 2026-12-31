@@ -1,3 +1,4 @@
+import { WinMark } from "./components/PaperArt";
 import { completion, conflictText, instruction, type Completion } from "./components/playFeedback";
 import { bootError, bootPhase, observeScreen, requestBoard, savedInput } from "./startup";
 import {version as appVersion} from '../package.json';
@@ -890,13 +891,23 @@ export default function Doku() {
         </button>
         {page === "play" && game ? (
           <div className="game-heading">
+            <svg className="level-mark" viewBox="0 0 22 22" aria-hidden="true">
+              <rect x="1" y="12" width="5" height="8" rx="1.8" />
+              <rect x="8" y="7" width="5" height="13" rx="1.8" opacity={game.difficulty === "EASY" ? .22 : 1} />
+              <rect x="15" y="2" width="5" height="18" rx="1.8" opacity={game.difficulty === "HARD" ? 1 : .22} />
+            </svg>
             <strong>{labels[game.difficulty]}
               {game.dailyDate && <small>{game.dailyDate}</small>}
               {game.replay && <small>Повтор</small>}
             </strong>
             <div className="clock">
               {state.settings.showTimer && (
-                <GameTimer key={game.id} clock={clock} running={running} value={game.activeMs}/>
+                <>
+                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                    <circle cx="10" cy="10" r="8" /><path strokeLinecap="round" d="M10 5v5l3 2" />
+                  </svg>
+                  <GameTimer key={game.id} clock={clock} running={running} value={game.activeMs}/>
+                </>
               )}
             </div>
           </div>
@@ -1064,14 +1075,16 @@ export default function Doku() {
                 </div>
                 <div className="game-controls">
                   {completed ? (
-                    <div className="result">
-                      <h2 aria-live="polite">
-                        <span className="win-mark" aria-hidden="true"><Glyph name="check" /></span>
-                        Судоку решено
-                      </h2>
-                      <p className="result-caption">
-                        {game.hints ? "Все цифры на своих местах" : "Все цифры вписаны вами"}
-                      </p>
+                    <div className={game.dailyDate ? "result daily-result" : "result"}>
+                      <div className="win-heading">
+                        <WinMark />
+                        <div>
+                          <h2 aria-live="polite">Судоку решено</h2>
+                          <p className="result-caption">
+                            {game.hints ? "Все цифры на своих местах" : "Все цифры вписаны вами"}
+                          </p>
+                        </div>
+                      </div>
                       {game.dailyDate &&
                         (() => {
                           const p = monthProgress(
@@ -1195,7 +1208,7 @@ export default function Doku() {
                           <span>{game.noteMode ? "Заметки ✓" : "Заметки"}</span>
                         </button>
                         {!activeGuide && (
-                          <button disabled={!running} onClick={askForHelp}>
+                          <button className="ask-hint" disabled={!running} onClick={askForHelp}>
                             <Glyph name="hint" />
                             <span>Подсказка</span>
                           </button>

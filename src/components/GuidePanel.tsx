@@ -28,9 +28,9 @@ export function GuidePanel({ guide, index, change, apply, close, digitFirst, tar
     : reveal ? mistake ? "Как исправить" : "Показать ответ"
     : index ? "Дальше" : "Объяснить";
   const text = guide.technique === "gap" && frame.stage === "reason"
-    ? digitFirst ? "Выберите пропущенную цифру и нажмите на пустую клетку."
-      : targetSelected ? "Какой цифры от 1 до 9 не хватает? Введите её."
-      : "Проверьте цифры от 1 до 9. Нажмите на пустую клетку."
+    ? digitFirst ? "Выберите цифру и нажмите на пустую клетку."
+      : targetSelected ? "Введите пропущенную цифру от 1 до 9."
+      : "Нажмите на пустую клетку. Какой цифры не хватает?"
     : frame.text;
 
   // The right-hand shortcut only reveals. Applying or clearing always
@@ -57,28 +57,33 @@ export function GuidePanel({ guide, index, change, apply, close, digitFirst, tar
       <path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/>
     </svg>
   );
+  const arrow = (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 12h16m-7-7 7 7-7 7"/>
+    </svg>
+  );
   return (
     <section className="guide-panel" data-technique={guide.technique}
-      data-stage={frame.stage} aria-label="Подсказка к ходу" onClickCapture={guard}>
-      <p role="status" aria-live="polite" aria-atomic="true">
+      data-stage={frame.stage} aria-label={`Подсказка к ходу, шаг ${index + 1} из ${last + 1}`} onClickCapture={guard}>
+      <p className={text.length > 50 ? "guide-long" : undefined} role="status" aria-live="polite" aria-atomic="true">
         {frame.inlineExclusions ? text.split(/([1-9][.,]?)/).map((part, i) =>
           frame.inlineExclusions!.includes(Number(part[0])) ? (
             <span key={i} className="guide-exclusion"><s>{part[0]}</s>{part.slice(1)}</span>
           ) : part
         ) : text}
       </p>
+      <span className="guide-position" aria-hidden="true">{index + 1} из {last + 1}</span>
       <button ref={primary} className={reveal ? "guide-primary guide-reveal" : "guide-primary"} aria-label={next}
         data-action={done ? "apply" : reveal ? "reveal" : "advance"}
         onClick={done ? apply : () => change(index + 1)}>
-        {done ? mistake ? "Стереть" : "Вписать" : reveal ? <>{eye}{mistake ? "Разбор" : "Ответ"}</> : next}
+        {done ? mistake ? "Стереть" : `Вписать ${guide.digit}`
+          : reveal ? <>{eye}{mistake ? "Разбор" : "Ответ"}</>
+          : <>{next}{arrow}</>}
       </button>
       {index ? (
         <button className="guide-back" aria-label="Предыдущий шаг" onClick={() => change(index - 1)}>
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M20 12H4m7-7-7 7 7 7"/>
-          </svg>
-          Назад
+          {arrow}Назад
         </button>
       ) : (
         <button className="guide-skip" onClick={() => change(last)}

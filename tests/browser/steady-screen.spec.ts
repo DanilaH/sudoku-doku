@@ -99,13 +99,14 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 390, height: 844 }
       await mistake.tap();
       await key(page, "3").tap();
       await expect(page.getByRole("heading", { name: "Судоку решено" })).toBeVisible();
-      await expect(page.locator(".result .primary")).toBeInViewport({ ratio: 0.99 });
+      for (const part of [".win-mark", ".primary", ".text-button"]) {
+        await expect(page.locator(".result " + part)).toBeInViewport({ ratio: 0.99 });
+      }
       await expect(board).toBeInViewport({ ratio: 0.99 });
       await expect(board.locator(".cell")).toHaveText([...firstEasy.solution]);
       expect(await board.boundingBox()).toEqual(initialBox);
       await expect(page.locator(".game-page")).not.toContainText(/\d+:\d{2}/);
-      // At 390×844 the Home action covers the last key (3). This is a
-      // deliberate exit after the 400 ms guard, not the double tap tested in move-feedback.
+      // Deliberately leave after the guard for a possible double tap on the last key.
       await page.waitForTimeout(420);
       await page.locator(".result .text-button").tap();
       await expect(page.locator(".opening")).toContainText("Лёгкий уровень");

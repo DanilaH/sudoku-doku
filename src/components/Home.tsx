@@ -1,3 +1,4 @@
+import { PaperAccents } from "./PaperArt";
 import { DAILY_END, DAILY_START, dailyPuzzle } from "../core/daily";
 import { board, type Game, type State } from "../core/game";
 import { openingPattern } from "../core/opening";
@@ -23,6 +24,9 @@ export function HomeIcon({ name }: { name: keyof typeof paths }) {
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" fill="none"
       strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {name === "book" && <path fill="var(--home-tint)" d={paths.book} />}
+      {name === "cup" && <path fill="#ffca50" d="M6 4h12v5a6 6 0 0 1-12 0Z" />}
+      {name === "stats" && <path stroke="#ffbc32" strokeWidth="4" d="M7.5 18v-5m7 5V5m7 13V9" />}
       <path d={paths[name]} />
     </svg>
   );
@@ -99,6 +103,7 @@ export function Home({ state, today, disabled, start, resume, choose,
         <div className={saved ? "saved-overview" : "opening"}>
           <label className="home-art" htmlFor="play-puzzle" aria-hidden="true">
             {saved ? <BoardPreview game={saved} /> : <OpeningSquare />}
+            <PaperAccents saved={Boolean(saved)} />
           </label>
           <h1>{saved ? savedTitle[level] : normal ? "Ещё одну партию?" : "Начнём с простого?"}</h1>
           <p>{saved

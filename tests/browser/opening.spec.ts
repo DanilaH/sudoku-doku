@@ -81,3 +81,23 @@ test("the first long explanation uses one group of witnesses without revealing t
   await expect(cell(page,26)).toHaveText("8");
   await expect(page.locator(".guide-panel")).toHaveCount(0);
 });
+
+
+test("the menu and board use local Cyrillic and number fonts with motion off", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" });
+  await page.goto("/");
+  await expect(page.locator(".opening-square .missing")).toBeVisible();
+  const faces = await page.evaluate(async () => {
+    await document.fonts.ready;
+    return Array.from(document.fonts).filter(f => f.family.includes("Golos Text") && f.status === "loaded").length;
+  });
+  expect(faces).toBeGreaterThanOrEqual(2);
+  const question = page.locator(".opening-square .missing");
+  const fill = await question.evaluate(el => getComputedStyle(el).backgroundColor);
+  await expect(page.locator(".pencil-art")).toHaveCSS("animation-name", "none");
+  await question.click();
+  const target = cell(page,65);
+  await expect(target).toHaveCSS("font-family", /Golos Text/);
+  expect(await target.evaluate(el => getComputedStyle(el,"::after").backgroundColor)).toBe(fill);
+  await expect(page.locator(".board")).toBeInViewport({ ratio: 0.99 });
+});

@@ -50,3 +50,37 @@ test("a repeat tap on the hint slot never erases a wrong entry", async ({ page }
   await page.getByRole("button", { name: "Стереть ошибку", exact: true }).tap();
   await expect(target).toHaveText("");
 });
+
+test("digit-first help keeps the answer separate from applying it on tall screens", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page.locator(".new-game .primary").tap();
+  await page.getByLabel("Режим ввода", { exact: true }).tap();
+  await page.getByRole("button", { name: "Цифра → клетки" }).tap();
+  const hint = page.getByRole("button", { name: "Подсказка", exact: true });
+  const slot = (await hint.boundingBox())!;
+  await hint.tap();
+  const panel = page.locator(".guide-panel");
+  const position = panel.locator(".guide-position");
+  await expect(position).toBeVisible();
+  await expect(position).toHaveText("1 из 3");
+  const close = (await panel.locator(".guide-close").boundingBox())!;
+  expect(close.y).toBe(slot.y);
+  expect(Math.abs(close.x - slot.x)).toBeLessThan(4);
+  await panel.locator(".guide-primary").tap();
+  await expect(position).toHaveText("2 из 3");
+  await expect(panel.locator("p")).toHaveText("Выберите цифру и нажмите на пустую клетку.");
+  const reveal = panel.getByRole("button", { name: "Показать ответ" });
+  const explanation = (await panel.locator("p").boundingBox())!;
+  const revealBox = (await reveal.boundingBox())!;
+  expect(explanation.y + explanation.height).toBeLessThanOrEqual(revealBox.y);
+  await reveal.tap();
+  await expect(position).toHaveText("3 из 3");
+  const apply = panel.getByRole("button", { name: "Применить подсказку" });
+  await expect(apply).toHaveText("Вписать 3");
+  const applyBox = (await apply.boundingBox())!;
+  expect(applyBox.x + applyBox.width).toBeLessThan(revealBox.x);
+  await expect(page.locator(".entered-digit")).toHaveCount(0);
+  await apply.tap();
+  await expect(page.locator('[data-cell="65"]')).toHaveText("3");
+});

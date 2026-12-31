@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { puzzles } from "../src/core/bank";
 import { allDailyPuzzles } from "../src/core/daily";
 import { LogicalSession, peers, units, type Difficulty } from "../src/core/engine";
-import { board, input, newGame } from "../src/core/game";
+import { board, initialState, input, newGame, nextPuzzle, validateState, withGame } from "../src/core/game";
 import { guidance } from "../src/core/guidance";
+import { readFrame, resumeFrame } from "../src/core/help";
 
 function after(n: number, count: number, difficulty: Difficulty = "EASY") {
   const g = newGame(puzzles.filter(p => p.difficulty === difficulty)[n - 1], false, "test");
@@ -11,6 +12,14 @@ function after(n: number, count: number, difficulty: Difficulty = "EASY") {
   for (let i = 0; i < count; i++) session.apply(session.next(difficulty)!, difficulty);
   const givens = session.snapshot();
   return { ...g, givens };
+}
+
+function seventhMove() {
+  let g = newGame(nextPuzzle(puzzles, initialState(), "EASY")!);
+  for (const [cell, digit] of [[65, 3], [80, 4], [66, 9], [76, 7], [77, 3], [41, 9]]) {
+    g = input({ ...g, selected: cell }, digit);
+  }
+  return g;
 }
 
 describe("Guide the player on the current board", () => {
@@ -60,10 +69,39 @@ describe("Guide the player on the current board", () => {
     expect(answer.focus).toEqual([13]);
   });
 
-  it("does not leak later eliminations into earlier frames", () => {
+  it("uses the four visible digits in one column on move seven of the opening game", () => {
+    const g = seventhMove(), values = board(g), guide = guidance(g)!;
+    expect(guide).toMatchObject({ technique: "single", cell: 26, digit: 8 });
+    expect(guide.frames.map(f => f.stage)).toEqual(["prompt", "reason", "reason", "answer"]);
+    const [, row, column, answer] = guide.frames;
+    expect(row.text).toBe("В третьей строке нужны 4, 6, 7, 8 и 9.");
+    expect(column.text).toBe("В девятом столбце есть 4, 6, 7 и 9. Что осталось?");
+    expect(column.blocked).toEqual([4, 6, 7, 9].map(digit => ({ cell: 26, digit })));
+    expect(column.focus).toContain(26);
+    const witnesses = column.focus.filter(c => c !== 26);
+    expect(witnesses.every(c => units[17].includes(c))).toBe(true);
+    expect(witnesses.map(c => values[c]).sort()).toEqual([4, 6, 7, 9]);
+    expect(answer.text).toContain("Поставьте 8");
+  });
+
+  it("resumes a seven-frame save without revealing an answer at an old explanation index", () => {
+    const g = seventhMove(), guide = guidance(g)!;
+    for (const index of [1, 2, 3, 4, 5, 6]) {
+      const revealed = index === 6;
+      const saved = readFrame(g, guide, revealed ? 3 : 1, true);
+      saved.help!.pending!.frame = index;
+      const restored = validateState(withGame(initialState(), saved)).normal!;
+      const current = guidance(restored)!;
+      const resumed = resumeFrame(restored, current);
+      expect(current.frames[resumed].stage).toBe(revealed ? "answer" : "reason");
+      if (!revealed) expect(readFrame(restored, current, resumed, true).help!.answers).toBe(0);
+    }
+  });
+
+  it("shows the largest group first and does not leak later eliminations", () => {
     const guide = guidance(after(1, 0))!;
     expect(guide.technique).toBe("single");
-    expect(guide.frames.map(f => f.blocked.length)).toEqual([0, 0, 1, 2, 3, 0]);
+    expect(guide.frames.map(f => f.blocked.length)).toEqual([0, 0, 2, 3, 0]);
     expect(guide.frames[0].focus).toEqual([guide.cell]);
   });
 

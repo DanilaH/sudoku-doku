@@ -106,6 +106,11 @@ public class UpgradeGameTest {
         until("document.querySelectorAll('.board .cell').length===81 && !!document.querySelector('.entry:not(:disabled)') && " + SAVED);
     }
 
+    private void assertNoOpeningCue() throws Exception {
+        assertEquals("A resumed game must not restart the opening lesson", "true",
+            js("!document.querySelector('.opening-cue,.board .opening-area')"));
+    }
+
     private int empty(JSONObject game, int start) throws Exception {
         JSONArray givens = game.getJSONArray("givens");
         for (int i = start; i < givens.length(); i++) if (givens.getInt(i) == 0) return i;
@@ -170,6 +175,7 @@ public class UpgradeGameTest {
         startBoard(".continue");
         assertEquals(expected, witness(state()));
         until("!document.querySelector('.clock span') && document.querySelectorAll('.entered-digit').length===1 && !!document.querySelector('.note-present')");
+        assertNoOpeningCue();
         js("Array.from(document.querySelectorAll('.secondary-tools button')).find(b=>b.textContent.trim()==='Повтор').click()");
         until("document.querySelectorAll('.entered-digit').length===2 && " + SAVED);
         click(".tools button:first-child");
@@ -178,6 +184,7 @@ public class UpgradeGameTest {
         home();
         startBoard("true".equals(js("!!document.querySelector('.archive-resume')")) ? ".archive-resume" : ".daily-action");
         until("document.querySelectorAll('.entered-digit').length===1");
+        assertNoOpeningCue();
         assertEquals(expected, witness(state()));
     }
 }

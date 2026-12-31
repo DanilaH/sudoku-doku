@@ -34,9 +34,16 @@ export function validHelp(h?: HelpHistory) {
 export function resumeFrame(g: Game, guide: Guide) {
   const last = g.help?.pending;
   if (!last || last.frame < 0 || last.cell !== guide.cell ||
-      last.technique !== guide.technique || !guide.frames[last.frame]) return 0;
+      last.technique !== guide.technique) return 0;
+  // A shorter proof can put the answer at an old explanation index.
+  // Only resume the answer if the player had explicitly revealed it.
+  if (last.stage === "answer") return guide.frames.length - 1;
+  if (last.stage === "reason") {
+    const index = Math.min(last.frame, guide.frames.length - 2);
+    return guide.frames[index]?.stage === "reason" ? index : 0;
+  }
   // Asking again without a move goes straight to the explanation.
-  return last.frame === 0 && guide.frames[1]?.stage === "reason" ? 1 : last.frame;
+  return last.stage === "prompt" && guide.frames[1]?.stage === "reason" ? 1 : 0;
 }
 
 export function readFrame(g: Game, guide: Guide, index: number, requested: boolean): Game {

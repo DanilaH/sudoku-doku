@@ -49,6 +49,7 @@ import {ProfileStorage,fetchProfile,pushProfile} from './platform/accounts';
 import {mergeProfiles} from './core/profile';
 import {Profile} from './components/Profile';
 import { guidance, type Guide } from "./core/guidance";
+import { offerOpening, openingBox, openingCell } from "./core/opening";
 import { applyGuide, eraseMistake } from "./core/applyGuide";
 import { followUp, manualEntry, readFrame, resumeFrame } from "./core/help";
 import { GameTimer } from "./components/GameTimer";
@@ -195,6 +196,9 @@ export default function Doku() {
   const trophyOrigin = useRef<Page>("home");
   function showTrophies() { trophyOrigin.current = page; setPage("trophies"); }
   const game = state.current;
+  // Only a fresh start may offer this cue. Restoring a game, undoing a
+  // move or resuming a hint must never start the lesson again.
+  const [openingId, setOpeningId] = useState<string | null>(null);
   const [openGuide, setOpenGuide] = useState<OpenGuide | null>(null);
   useEffect(() => {
     setOpenGuide(null);
@@ -215,6 +219,7 @@ export default function Doku() {
     !failure && !profileBusy;
   const activeGuide = running && openGuide?.gameId === game?.id ? openGuide : null;
   const frame = activeGuide?.guide.frames[activeGuide.index];
+  const opening = running && openingId === game?.id && !activeGuide && !checked;
   const restored = useRef(false);
   useEffect(() => {
     if (!loaded || bootFailure || modal || failure) return;
@@ -309,6 +314,7 @@ export default function Doku() {
   },[loaded,accountId,page]);
   function checkBoard() {
     if (!game || !running) return;
+    setOpeningId(null);
     setOpenGuide(null);
     setSuccess(null);
     setChecked(true);
@@ -349,6 +355,10 @@ export default function Doku() {
     const timed = { ...prev, activeMs: clock.current.value(performance.now()) };
     const { game: updatedGame, eventName } = followUp(prev, fn(timed));
     const next = trackMove(prev, updatedGame);
+    if (opening && (next.entries !== prev.entries || next.help || next.noteMode ||
+        next.inputMode === "digit" || (next.selected !== null && next.selected !== openingCell))) {
+      setOpeningId(null);
+    }
     if (next === timed && timed.activeMs === prev.activeMs) return;
     const before = prev.completed;
     // A note, including its undo, leaves the proof on the board valid.
@@ -643,7 +653,7 @@ export default function Doku() {
     else if (key.toLowerCase() === "z") gameAction((g) => travel(g));
     else if (key.toLowerCase() === "y") gameAction((g) => travel(g, true));
     else if (key.startsWith("Arrow")) {
-      const c = g.selected ?? 40,
+      const c = g.selected ?? (opening ? openingCell : 40),
         r = Math.floor(c / 9),
         col = c % 9;
       const next =
@@ -672,7 +682,9 @@ export default function Doku() {
     const previous = sref.current.normal;
     requestBoard("normal");
     const base = newGame(p, replay);
-    const g = isAndroid() ? trackAttempt(base, source) : base;
+    const offer = offerOpening(sref.current, base);
+    setOpeningId(offer ? base.id : null);
+    const g = isAndroid() ? trackAttempt(base, source, offer) : base;
     clock.current = new ActiveClock();
     clockGame.current = g.id;
     void persist(stage(withGame(sref.current, g), null, g, true)).then(() => {
@@ -741,6 +753,7 @@ export default function Doku() {
   }
   function resume(g: Game, origin?:Origin) {
     if (failure || profileBusy) return;
+    setOpeningId(null);
     if (!g.completed && !origin) requestBoard(g.dailyDate ? "resume_daily" : "resume");
     const fresh = !!g.dailyDate && !sref.current.daily[g.dailyDate];
     clock.current.setRunning(false, performance.now());
@@ -919,6 +932,7 @@ export default function Doku() {
                     className={`board ${!completed && (paused || external) ? "hidden-board" : ""}`}
                     role="group"
                     aria-label="Поле судоку 9 на 9"
+                    aria-describedby={opening ? "opening-cue" : undefined}
                   >
                     {b.map((d, c) => {
                       const help = frame && guideCell(frame, c,
@@ -938,7 +952,8 @@ export default function Doku() {
                           success?.delays.has(c) ? "group-complete" : "",
                           game.givens[c] ? "given" : "entry",
                           help?.classes ?? "",
-                          !frame && state.settings.highlightAreas && related.includes(c)
+                          opening && openingBox.includes(c) ? "opening-area" : "",
+                          !opening && !frame && state.settings.highlightAreas && related.includes(c)
                             ? "related"
                             : "",
                           !completed && !frame && same ? "same" : "",
@@ -958,12 +973,12 @@ export default function Doku() {
                           aria-invalid={bad.includes(c) || undefined}
                           disabled={!running || Boolean(failure)}
                           tabIndex={
-                            selected === c || (selected === null && c === 0)
+                            selected === c || (selected === null && c === (opening ? openingCell : 0))
                               ? 0
                               : -1
                           }
                           aria-pressed={!completed && selected === c}
-                          aria-label={`Строка ${Math.floor(c / 9) + 1}, столбец ${(c % 9) + 1}, ${d ? `цифра ${d}${game.givens[c] ? ", исходная" : ""}` : `пусто${game.notes[c] ? `, заметки ${digits(game.notes[c]).join(", ")}` : ""}`}${wrong.includes(c) ? ", ошибка" : repeats.includes(c) ? ", повтор" : ""}${help?.description ?? ""}`}
+                          aria-label={`Строка ${Math.floor(c / 9) + 1}, столбец ${(c % 9) + 1}, ${d ? `цифра ${d}${game.givens[c] ? ", исходная" : ""}` : `пусто${game.notes[c] ? `, заметки ${digits(game.notes[c]).join(", ")}` : ""}`}${wrong.includes(c) ? ", ошибка" : repeats.includes(c) ? ", повтор" : ""}${help?.description ?? ""}${opening && c === openingCell ? ", пропуск в нижнем левом квадрате" : ""}`}
                           onClick={() =>
                             gameAction((g) =>
                               chooseCell(g, c, state.settings.autoNotes),
@@ -1075,7 +1090,14 @@ export default function Doku() {
                               setOpenGuide(null);
                             }}
                           />
-                        ) : !running ? null : checking ? (
+                        ) : !running ? null : opening ? (
+                          <div className="start-instruction opening-cue" id="opening-cue" role="status">
+                            <strong>Какой цифры не хватает в квадрате?</strong>
+                            <span>{selected === openingCell
+                              ? "Выберите пропущенную цифру от 1 до 9"
+                              : "Нажмите на «?» и выберите цифру"}</span>
+                          </div>
+                        ) : checking ? (
                           <div className={`check-result ${wrong.length ? "warning" : "success"}`}>
                             <p role="status">{wrong.length
                               ? game.inputMode === "digit" ? "Выберите цифру и замените ошибку на поле" : "Замените или сотрите подчёркнутую цифру"

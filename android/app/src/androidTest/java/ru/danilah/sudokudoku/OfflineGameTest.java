@@ -131,10 +131,22 @@ public class OfflineGameTest {
    assertTrue("Back from Home finishes the activity",activity.get().isFinishing());
   }
  }
+ private void waitForOpeningCue(ActivityScenario<MainActivity> s)throws Exception{
+  waitFor(s, "(()=>{const cue=document.querySelector('.opening-cue');" +
+      "if(!cue || !cue.innerText.includes('Какой цифры не хватает'))return false;" +
+      "const r=cue.getBoundingClientRect();" +
+      "return r.width>0 && r.height>0 && r.top>=0 && r.bottom<=innerHeight && " +
+      "Array.from(document.querySelectorAll('.board .opening-area'),c=>c.dataset.cell).join(',')==='54,55,56,63,64,65,72,73,74' && " +
+      "!document.querySelector('.guide-panel,.entered-digit')})()");
+ }
+ private void assertOpeningGone(ActivityScenario<MainActivity> s)throws Exception{
+  assertEquals("Opening cue should be gone", "true",
+      evaluate(s, "!document.querySelector('.opening-cue,.board .opening-area')"));
+ }
  @Test public void offlineFirstLaunchAndNativeSaveRestore()throws Exception{
   Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
   new AtomicFile(new File(context.getFilesDir(),"sudoku-v1.json")).delete();
-  int cell;
+  final int cell = 65;
   try(ActivityScenario<MainActivity>s=ActivityScenario.launch(MainActivity.class)){
    waitForHomePaint(s);
    s.onActivity(a -> {
@@ -168,14 +180,19 @@ public class OfflineGameTest {
    waitFor(s,"!!document.querySelector('.difficulty-list button')");
    evaluate(s,"document.querySelector('.difficulty-list button').click()");
    waitFor(s,"!!document.querySelector('.board') && !document.querySelector('.cell').disabled");
+   waitForOpeningCue(s);
    screenshot("android-board.png", s);
-   String c=evaluate(s,"Array.from(document.querySelectorAll('.cell')).findIndex(c=>!c.innerText.trim())");cell=Integer.parseInt(c);
    assertEquals("true",evaluate(s,"(()=>{const r=document.querySelector('.board').getBoundingClientRect();return r.width>0 && Math.abs(r.width-r.height)<=1})()"));
    tap(s,"[data-cell=\""+cell+"\"]");
-   waitFor(s,"!!document.querySelector('.cell.selected') && !document.querySelector('[aria-label=\"Ввести 3\"]').disabled");
+   waitFor(s,"!!document.querySelector('.cell.selected[data-cell=\"65\"]') && !document.querySelector('[aria-label=\"Ввести 3\"]').disabled");
+   waitForOpeningCue(s);
    assertEquals("true",evaluate(s,"document.querySelector('.numpad').getBoundingClientRect().bottom <= innerHeight"));
    tap(s,"[aria-label=\"Ввести 3\"]");
    waitFor(s,"document.querySelector('[data-cell=\""+cell+"\"]').innerText==='3' && document.querySelector('.save-status').innerText==='Сохранено'");
+   assertOpeningGone(s);
+   assertEquals("Leave the right box to the player", "true", evaluate(s,
+       "document.querySelectorAll('.entered-digit').length===1 && !document.querySelector('.guide-panel') && " +
+       "document.querySelector('.entry[data-cell=\"80\"]:not(:disabled)').innerText.trim()===''"));
    assertTrue("Native snapshot exists",new File(context.getFilesDir(),"sudoku-v1.json").exists());
    screenshot("android-game-light.png");
    Thread.sleep(1200);
@@ -193,6 +210,7 @@ public class OfflineGameTest {
    evaluate(s,"document.querySelector('.continue').click()");
    waitFor(s,"!!document.querySelector('.board')");
    assertEquals("\"3\"",evaluate(s,"document.querySelector('[data-cell=\""+cell+"\"]').innerText"));
+   assertOpeningGone(s);
    evaluate(s,"Array.from(document.querySelectorAll('.tools button')).find(b=>b.innerText==='Отмена').click()");
    waitFor(s,"document.querySelector('[data-cell=\""+cell+"\"]').innerText.trim()==='' && document.querySelector('.save-status').innerText==='Сохранено'");
   }
@@ -212,6 +230,7 @@ public class OfflineGameTest {
    waitForHomePaint(s);
    tap(s, ".daily-panel .daily-action");
    waitFor(s, "document.querySelectorAll('.board .cell').length === 81 && !!document.querySelector('.cell.entry:not(:disabled)')");
+   assertOpeningGone(s);
    screenshot("android-daily.png", s);
   }
  }
@@ -224,15 +243,20 @@ public class OfflineGameTest {
    waitForHomePaint(s);
    tap(s, ".new-game .primary");
    waitFor(s, "document.querySelectorAll('.cell.entry').length === 38 && !!document.querySelector('.tools button:last-child:not(:disabled)')");
+   waitForOpeningCue(s);
+   tap(s, "[data-cell=\"80\"]");
+   waitFor(s, "!!document.querySelector('.cell.selected[data-cell=\"80\"]') && !document.querySelector('.entered-digit')");
+   assertOpeningGone(s);
    tap(s, ".tools button:last-child");
    waitFor(s, "document.querySelectorAll('.guide-area').length === 9 && !document.querySelector('.guide-focus')");
+   assertOpeningGone(s);
    screenshot("android-hint-question.png", s);
    tap(s, ".guide-primary");
    waitFor(s, "!!document.querySelector('.guide-panel[data-stage=reason]')");
    assertEquals("true", evaluate(s, "document.querySelector('.numpad').getBoundingClientRect().bottom <= innerHeight"));
    screenshot("android-hint-reason.png", s);
    tap(s, "[data-cell=\"65\"]");
-   waitFor(s, "!!document.querySelector('.cell.selected')");
+   waitFor(s, "!!document.querySelector('.cell.selected[data-cell=\"65\"]')");
    tap(s, "[aria-label=\"Ввести 3\"]");
    waitFor(s, "!!document.querySelector('.entered-digit') && !document.querySelector('.guide-panel')");
    tap(s, "[data-cell=\"80\"]");

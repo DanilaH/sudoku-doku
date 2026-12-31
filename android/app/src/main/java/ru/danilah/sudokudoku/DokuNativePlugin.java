@@ -37,7 +37,7 @@ public class DokuNativePlugin extends Plugin {
  }
  @PluginMethod public void event(PluginCall call) {
   String name = call.getString("name", "event");
-  if ("attempt_first_move".equals(name) || "game_completed".equals(name) || "game_started".equals(name)) {
+  if ("attempt_first_move".equals(name) || "opening_pair_solved".equals(name) || "game_completed".equals(name) || "game_started".equals(name)) {
    DokuMilestones.accept(getContext(), call);
    return;
   }

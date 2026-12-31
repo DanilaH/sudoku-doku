@@ -1,5 +1,6 @@
 import { DAILY_END, DAILY_START, dailyPuzzle } from "../core/daily";
 import { board, type Game, type State } from "../core/game";
+import { openingPattern } from "../core/opening";
 import { formatTime } from "../core/time";
 import type { Difficulty } from "../core/engine";
 
@@ -31,8 +32,8 @@ function OpeningSquare() {
   // The lower left box in the first guided puzzle.
   return (
     <div className="opening-square" aria-hidden="true">
-      {[7, 4, 2, 5, 1, "?", 6, 9, 8].map(d =>
-        <span key={d} className={d === "?" ? "missing" : undefined}>{d}</span>
+      {openingPattern.map(d =>
+        <span key={d} className={!d ? "missing" : undefined}>{d || "?"}</span>
       )}
     </div>
   );

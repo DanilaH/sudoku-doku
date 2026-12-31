@@ -1,12 +1,18 @@
 import type {Game, State} from "./game";
 import {newGameId} from "./compat";
+import {openingCell, fillsOtherBox} from "./opening";
 import {manualEntry} from "./help";
 
 const origins = ["quick", "difficulty", "next", "today", "calendar", "legacy"] as const;
 export type Origin = typeof origins[number];
-export interface Attempt { id: string; source: Origin; moved: boolean }
+export interface Attempt {
+  id: string;
+  source: Origin;
+  moved: boolean;
+  opening?: "offered" | "first" | "pair" | "ended";
+}
 export interface Milestone {
-  name: "game_started" | "attempt_first_move" | "game_completed";
+  name: "game_started" | "attempt_first_move" | "opening_pair_solved" | "game_completed";
   event_id: string;
   at: number;
   params: Record<string, string | number | boolean>;
@@ -16,17 +22,18 @@ const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const isId = (value:unknown) => typeof value === "string" && uuid.test(value);
 const keys = new Set(["game_id","difficulty","mode","practice_stage","initial_blanks",
   "active_seconds","hints","hint_requests","explanations","answers_shown","attempt_id",
-  "source","bank_version","puzzle_id","replay","correct","schema_version","catalog_version"]);
+  "source","opening","bank_version","puzzle_id","replay","correct","schema_version","catalog_version"]);
 
 export function validAttempt(a: Attempt) {
-  return !!a && isId(a.id) && origins.includes(a.source) && typeof a.moved === "boolean";
+  return !!a && isId(a.id) && origins.includes(a.source) && typeof a.moved === "boolean"
+    && (a.opening === undefined || ["offered","first","pair","ended"].includes(a.opening));
 }
 
 // Malformed diagnostics must never prevent opening a valid save.
 export function readableOutbox(raw: unknown, now = Date.now()): Milestone[] {
   if (!Array.isArray(raw)) return [];
   return raw.slice(-limit).filter(e => e && isId(e.event_id) &&
-    ["game_started","attempt_first_move","game_completed"].includes(e.name) &&
+    ["game_started","attempt_first_move","opening_pair_solved","game_completed"].includes(e.name) &&
     Number.isSafeInteger(e.at) && e.at <= now && now - e.at < 7*86400000 &&
     e.params && typeof e.params === "object" && isId(e.params.attempt_id) &&
     Object.entries(e.params).every(([k,v]) => keys.has(k) &&
@@ -34,15 +41,29 @@ export function readableOutbox(raw: unknown, now = Date.now()): Milestone[] {
        (typeof v === "string" && v.length <= 128))));
 }
 
-export function trackAttempt(game:Game, source:Origin):Game {
+export function trackAttempt(game:Game, source:Origin, opening = false):Game {
   if (game.completed || game.attempt) return game;
   // Legacy sessions have no reliable first-move history.
-  return {...game, attempt:{id:newGameId(), source, moved:source === "legacy"}};
+  return {...game, attempt:{id:newGameId(), source, moved:source === "legacy", ...(opening ? {opening:"offered"} : {})}};
 }
 
 export function trackMove(before:Game, next:Game):Game {
-  if (!before.attempt || before.attempt.moved || !manualEntry(before,next)) return next;
-  return {...next,attempt:{...before.attempt,moved:true}};
+  const attempt = before.attempt;
+  if (!attempt) return next;
+  const watching = attempt.opening === "offered" || attempt.opening === "first";
+  if (attempt.moved && !watching) return next;
+  const entry = manualEntry(before, next);
+  let opening = attempt.opening;
+  // Count only the exact pair in order. Undo, corrections, the hint button
+  // and automatic entries end this observation, never the player's game.
+  if (watching && (next.help?.requests || next.entries.some((v, i) => v !== before.entries[i]))) {
+    if (!entry || entry.after !== next.solution[entry.cell] || next.help?.requests) opening = "ended";
+    else if (opening === "offered" && entry.cell === openingCell) opening = "first";
+    else if (opening === "first" && fillsOtherBox(next, entry.cell)) opening = "pair";
+    else opening = "ended";
+  }
+  if (!entry && opening === attempt.opening) return next;
+  return {...next,attempt:{...attempt, moved: attempt.moved || !!entry, ...(opening ? {opening} : {})}};
 }
 
 export function gameInfo(g:Game) {
@@ -58,6 +79,7 @@ export function gameInfo(g:Game) {
     explanations: g.help?.explanations ?? 0,
     answers_shown: g.help?.answers ?? 0,
     ...(g.attempt ? {attempt_id:g.attempt.id, source:g.attempt.source} : {}),
+    ...(g.attempt?.opening ? {opening:g.attempt.opening} : {}),
   };
 }
 
@@ -77,6 +99,7 @@ export function stage(state:State, previous:Game|null, game:Game, fresh=false):S
     const entry=manualEntry(previous,game);
     if (entry) add("attempt_first_move",{correct:entry.after===game.solution[entry.cell]});
   }
+  if (previous?.attempt?.opening === "first" && game.attempt.opening === "pair") add("opening_pair_solved");
   if (previous && !previous.completed && game.completed) add("game_completed");
   return batch.length ? {...state,outbox:[...(state.outbox ?? []), ...batch].slice(-limit)} : state;
 }

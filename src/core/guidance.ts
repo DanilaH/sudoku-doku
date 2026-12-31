@@ -9,6 +9,8 @@ export interface GuideFrame {
   focus: number[];
   blocked: Candidate[];
   candidates?: Candidate[];
+  // Multiple exclusions can be unreadable inside one mobile cell.
+  inlineExclusions?: number[];
 }
 
 export interface Guide {
@@ -167,18 +169,32 @@ function hidden(b: Board, u: number, cell: number, digit: number, prior: Candida
   frames.push(answer(b, u, cell, digit, "Осталось одно место. "));
 }
 
+function digitList(values: number[]) {
+  return values.length < 2 ? values.join("") : values.slice(0, -1).join(", ") + " и " + values[values.length - 1];
+}
+
 function single(b: Board, cell: number, digit: number, prior: Candidate[], frames: GuideFrame[]) {
-  const [u] = through(cell).sort((a, c) => missing(b, a).length - missing(b, c).length);
+  const [u, ...crossings] = through(cell).sort((a, c) => missing(b, a).length - missing(b, c).length);
   let blocked = prior.filter(r => r.cell === cell);
   frames.push(frame(frames.length ? "reason" : "prompt", "Какая цифра подойдёт в выделенную клетку?", u, [cell], blocked));
   const ds = missing(b, u);
-  frames.push(frame("reason", `${at(u)} нужны ${ds.join(", ")}.`, u, [cell], blocked));
-  for (const d of ds) {
-    if (d === digit || blocked.some(r => r.digit === d)) continue;
-    const cross = through(cell).find(i => units[i].some(c => b[c] === d))!;
-    const witness = units[cross].find(c => b[c] === d)!;
-    blocked = [...blocked, { cell, digit: d }];
-    frames.push(frame("reason", `${at(cross)} уже есть ${d}. Сюда ${d} не подходит.`, u, [witness, cell], blocked));
+  frames.push(frame("reason", `${at(u)} нужны ${digitList(ds)}.`, u, [cell], blocked));
+
+  // Each crossing can rule out several digits at once. Explain the strongest
+  // crossing first and never count a shared witness or prior elimination twice.
+  const rest = new Set(ds.filter(d => d !== digit && !blocked.some(r => r.digit === d)));
+  while (rest.size) {
+    const [best] = crossings.map(unit => ({
+      unit, witnesses: units[unit].filter(c => rest.has(b[c])),
+    })).sort((a, b) => b.witnesses.length - a.witnesses.length);
+    if (!best.witnesses.length) break;
+    const excluded = best.witnesses.map(c => b[c]).sort((a, b) => a - b);
+    for (const d of excluded) rest.delete(d);
+    blocked = [...blocked, ...excluded.map(digit => ({ cell, digit }))];
+    const text = `${at(best.unit)} есть ${digitList(excluded)}.` + (rest.size ? "" : " Что осталось?");
+    const reason = frame("reason", text, u, [...best.witnesses, cell], blocked);
+    if (excluded.length > 1 && blocked.length === excluded.length) reason.inlineExclusions = excluded;
+    frames.push(reason);
   }
   frames.push(answer(b, u, cell, digit));
 }

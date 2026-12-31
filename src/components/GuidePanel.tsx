@@ -28,7 +28,11 @@ export function GuidePanel({ guide, index, change, apply, close }: {
   return (
     <section className="guide-panel" data-technique={guide.technique}
       data-stage={frame.stage} aria-label="Подсказка к ходу">
-      <p role="status" aria-live="polite" aria-atomic="true">{frame.text}</p>
+      <p role="status" aria-live="polite" aria-atomic="true">
+        {frame.inlineExclusions ? frame.text.split(/([1-9])/).map((part, i) =>
+          frame.inlineExclusions!.includes(Number(part)) ? <s key={i}>{part}</s> : part
+        ) : frame.text}
+      </p>
       <button ref={primary} className="guide-primary" aria-label={next}
         onClick={done ? apply : () => change(index + 1)}>
         {done ? mistake ? "Стереть" : "Вписать" : reveal ? mistake ? "Как исправить" : "Ответ" : next}
@@ -56,14 +60,16 @@ export function guideCell(frame: GuideFrame, cell: number, error: boolean) {
   const candidates = frame.candidates?.filter(r => r.cell === cell && !blocked.includes(r.digit)).map(r => r.digit) ?? [];
   const classes = [
     area ? "guide-area" : "", focus ? "guide-focus" : "",
-    error ? "guide-error" : "", blocked.length ? "guide-blocked" : "",
+    error ? "guide-error" : "", blocked.length && !frame.inlineExclusions ? "guide-blocked" : "",
   ].join(" ");
   const description = [
     error ? ", ошибка" : focus ? ", подсказка" : area ? ", выделенная область" : "",
     candidates.length ? ", варианты " + candidates.join(", ") : "",
     blocked.length ? ", исключены " + blocked.join(", ") : "",
   ].join("");
-  const marks = blocked.length || candidates.length ? (
+  const marks = blocked.length && frame.inlineExclusions ? (
+    <span className="guide-question" aria-hidden="true">?</span>
+  ) : blocked.length || candidates.length ? (
     <span className="guide-marks" aria-hidden="true">
       {candidates.map(d => <i key={d} style={{ gridRow: Math.ceil(d / 3), gridColumn: (d - 1) % 3 + 1 }}>{d}</i>)}
       {blocked.map(d => <s key={d} style={{ gridRow: Math.ceil(d / 3), gridColumn: (d - 1) % 3 + 1 }}>{d}</s>)}

@@ -67,3 +67,44 @@
   justify-self:center;
   font-size:0.78em;
 }
+
+/* The opening square mirrors the menu. No overlay, synthetic digit or
+   animation is needed to make it tappable. */
+.board .cell.opening-area:not(.selected) { background:var(--same); }
+.board .opening-area.entry:not(.selected)::after {
+  content:"?";
+  position:absolute;
+  top:6%; bottom:6%; left:6%; right:6%;
+  display:grid;
+  place-items:center;
+  border:2px dashed currentColor;
+  border-radius:18%;
+  color:var(--focus);
+  background:var(--select);
+  font-weight:600;
+  pointer-events:none;
+}
+.start-instruction.opening-cue {
+  flex-direction:column;
+  background:var(--cue-bg);
+  line-height:1.2;
+  padding:0 4px;
+  color:var(--ink);
+}
+.opening-cue strong { font-weight:600; color:var(--focus); }
+.opening-cue span { margin-top:3px; font-size:0.93em; }
+.guide-panel p s {
+  display:inline-block;
+  color:var(--ink);
+  font-weight:700;
+  text-decoration:none;
+  position:relative;
+}
+.guide-panel p s::after {
+  content:"";
+  position:absolute;
+  top:50%; left:-15%; width:130%; height:1.5px;
+  transform:rotate(-43deg);
+  background:var(--error);
+}
+.guide-question { color:var(--focus); }
